@@ -119,7 +119,10 @@ def ingest_stage(ctx: StageContext) -> None:
 
     state = _load_state(ctx)
     profiles = _require(state, "profiles", "profile")
-    page_cap = int(ctx.config.get("docling_page_cap", 8))
+    # 60 matches the engine orchestrators (run.py / pipeline.py /
+    # eval_orchestrator.py); 8 silently routed every >8-page doc to legacy
+    # extraction, losing Docling table structure.
+    page_cap = int(ctx.config.get("docling_page_cap", 60))
     ingests: dict[str, Any] = {}
     total_units = 0
     for i, (doc_id, prof) in enumerate(profiles.items(), 1):
@@ -333,10 +336,19 @@ class TracedLLM:
         return out
 
 
+def _run_budget(ctx: StageContext) -> CostBudget:
+    """One CostBudget per run, shared by every LLM stage, so max_cost_usd caps
+    the run's total spend rather than each stage's."""
+    mem = _MEM.setdefault(ctx.run_id, {})
+    if "budget" not in mem:
+        mem["budget"] = CostBudget(float(ctx.config.get("max_cost_usd", 5.0)))
+    return mem["budget"]
+
+
 def _traced_llm(ctx: StageContext, role: str, budget: CostBudget | None = None):
     from rag_gt.core.llm import get_llm
 
-    budget = budget or CostBudget(float(ctx.config.get("max_cost_usd", 5.0)))
+    budget = budget or _run_budget(ctx)
     return TracedLLM(get_llm(role), ctx, role, budget)
 
 
@@ -363,12 +375,11 @@ def graph_stage(ctx: StageContext) -> None:
     state = _load_state(ctx)
     profiles = _require(state, "profiles", "profile")
     kept = _require(state, "kept_facts", "clean")
-    budget = CostBudget(float(ctx.config.get("max_cost_usd", 5.0)))
+    budget = _run_budget(ctx)
     answer_llm = _traced_llm(ctx, "answer", budget)
     max_pairs = int(ctx.config.get("max_pairs", 400))
 
     mem = _MEM.setdefault(ctx.run_id, {})
-    mem["budget"] = budget
     mem["sfg"] = {}
     total_edges = 0
     for i, doc_id in enumerate(profiles, 1):
@@ -444,8 +455,7 @@ def qagen_stage(ctx: StageContext) -> None:
     state = _load_state(ctx)
     kept = _require(state, "kept_facts", "clean")
     chains_by_doc = _require(state, "chains", "sample")
-    mem = _MEM.get(ctx.run_id, {})
-    budget = mem.get("budget") or CostBudget(float(ctx.config.get("max_cost_usd", 5.0)))
+    budget = _run_budget(ctx)
     llm = _traced_llm(ctx, "gt", budget)
     answer_llm = _traced_llm(ctx, "answer", budget)
     score_necessity = bool(ctx.config.get("score_necessity", False))

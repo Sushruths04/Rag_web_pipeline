@@ -130,6 +130,28 @@ def test_traced_llm_spans_and_budget(tmp_path):
             llm.generate("more " * 200)
 
 
+def test_run_budget_is_shared_across_stages(tmp_path):
+    """max_cost_usd caps the whole run: extract, graph and qagen share one budget."""
+    import threading
+
+    from app.orchestrator.context import StageContext
+    from app.stages.graft import _MEM, _run_budget
+
+    def ctx(run_id, stage):
+        return StageContext(
+            run_id, stage, tmp_path, {"max_cost_usd": 1.0}, lambda m: None, threading.Event()
+        )
+
+    try:
+        b = _run_budget(ctx("rb1", "extract"))
+        assert _run_budget(ctx("rb1", "graph")) is b
+        assert _run_budget(ctx("rb1", "qagen")) is b
+        assert _run_budget(ctx("rb2", "extract")) is not b
+    finally:
+        _MEM.pop("rb1", None)
+        _MEM.pop("rb2", None)
+
+
 def test_traced_llm_live_mode_requires_explicit_prices(tmp_path):
     """A live run with unset prices must fail loudly, not report $0 cost."""
     import threading
