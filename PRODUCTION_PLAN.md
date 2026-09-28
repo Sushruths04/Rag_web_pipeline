@@ -20,6 +20,8 @@ Already fixed and pushed on this branch:
 |---|---|
 | The web app defaulted `docling_page_cap` to **8** (the engine uses 60). Every document over 8 pages lost Docling table extraction. | `production/backend/app/stages/graft.py` `ingest_stage` |
 | `max_cost_usd` was enforced **per stage**, not per run: extract and graph each created their own budget, so real spend could be about 2× the cap. | `graft.py` `_run_budget()` |
+| Uploads named `*.PDF` (upper case) were silently ignored on Linux. | `graft.py` `_docs()` |
+| One corrupt, encrypted, empty or unparseable PDF failed the **whole run**. Now that document is quarantined, the rest continue, and `failed_docs.json` records why. The run fails only if every document fails. | `graft.py` `_drop_doc()` in profile, ingest and chunk |
 
 ---
 
@@ -244,6 +246,99 @@ penetration test before real customer data goes in.
 
 ---
 
+## 5b. Working on every kind of document
+
+Rule: **a bad document never stops the batch.** Each document gets a status
+(`ok`, `degraded`, `quarantined`), a reason, and the extractor that handled
+it. The dashboard shows counts by status, and a quarantined document can be
+re-queued once the extractor is fixed.
+
+| Document kind | Today | Plan |
+|---|---|---|
+| Born-digital text PDF | ✅ PyMuPDF (legacy) | Keep |
+| Table-heavy (standards, datasheets) | ✅ Docling tables → markdown (fixed 2026-08-01) | Template each table row with its header into a sentence at extraction time (§4 of `ARCHITECTURE_AND_FIXES`) |
+| Scanned or image-only | ⚠️ routed to `docling_ocr`, untested at scale | Run OCR on a GPU pool; score OCR confidence per page; mark low-confidence pages `degraded` |
+| Mixed (some pages scanned) | ⚠️ decided per document from 24 sampled pages | Decide the route **per page**, not per document |
+| Multi-column, forms, drawings | ⚠️ layout detection only | Docling layout, with figure captions kept as units; engineering drawings extract only their title block and notes |
+| Very large (500–5,000 pages) | ⚠️ over `docling_page_cap`, falls back to legacy | Split into page windows processed in parallel, then stitch; memory limit per window |
+| Encrypted, corrupt, 0 pages | ❌ failed the whole run → ✅ now quarantined | Also try repairing with `qpdf`; a password list can be supplied per tenant |
+| DOCX, PPTX, XLSX, HTML, e-mail, images | ❌ PDF only (`python-docx` present but not wired) | Docling already reads DOCX, PPTX, HTML and images; route by magic bytes, not by extension |
+| Non-English or multilingual | ⚠️ English spaCy model and English embedder | Detect language per document; use a multilingual embedder (e.g. `bge-m3`) and reranker; write prompts in the document's language |
+| Duplicates and revisions | ❌ | Exact hash plus MinHash near-duplicate clusters (§3) |
+
+**How we prove it:** build a "hard documents" test corpus with 5–10 real
+examples of each row above. CI runs it and checks four things per class: page
+coverage (≥ 90%), a text-quality score, table survival, and bbox coverage.
+New document types join the corpus when a customer sends one that fails.
+
+---
+
+## 5c. New and changed PDFs are picked up and updated automatically
+
+```
+bucket / folder ──event──▶ intake queue ──▶ classify: NEW | CHANGED | DELETED | SAME
+                                              │
+      NEW     → ingest → chunk → index upsert → (in sample quota?) → facts → QA → gates
+      CHANGED → re-ingest → diff old vs new chunks/facts
+                 ├─ unchanged facts: keep their QA pairs (re-check grounding only)
+                 ├─ changed/removed facts: retire their QA pairs, generate replacements
+                 └─ old version: kept as a tombstone, marked "superseded by"
+      DELETED → remove from index; retire its QA pairs
+      SAME    → nothing (identified by SHA-256; renames cost nothing)
+```
+
+- **Detection:** S3 or MinIO bucket notifications, or a periodic scan of a
+  watched folder or SharePoint. Either way it lands on the intake queue. There
+  is also an "upload" button and an API endpoint.
+- **Identity is the content hash, not the file name.** The same file uploaded
+  twice is processed once. A new file with an old name is a new version.
+- **Incremental, not a full rerun:** only changed documents are processed.
+  Index updates are upserts. The QA dataset gets a new **minor version**
+  (v1.0 → v1.1) with a changelog: pairs added, retired or re-grounded, and
+  why.
+- **Re-benchmark on a diff:** after an update, re-evaluate only the affected
+  questions, plus a fixed random slice as a drift check. Run the full sweep
+  nightly or weekly.
+- **Consistency job (nightly):** every indexed chunk has a live source
+  document, every QA pair's evidence still exists, and no orphans are left.
+- **Guarding cost:** a daily LLM budget for continuous updates, separate from
+  one-off benchmark runs.
+
+---
+
+## 5d. Features that make industrial users faster
+
+These are ordered by value relative to effort. The first four reuse what the
+engine already produces (facts with page and bbox, a typed fact graph, the
+retrieval leaderboard).
+
+1. **Benchmark → deploy.** The sweep already finds the best retrieval
+   configuration for *this* corpus. Expose it as a question-answering endpoint
+   and chat UI, so the benchmark directly produces a tuned, measured
+   assistant. Every answer comes with a cited page, and clicking it opens the
+   PDF with the bbox highlighted.
+2. **Revision-change alerts.** When a new revision of a standard or procedure
+   arrives (§5c), show a fact-level diff: "limit for quality level B changed
+   from 0.5 mm to 0.3 mm (p. 14)". Engineers today find these by hand.
+3. **Contradiction and gap finder.** The fact graph can flag two documents
+   that state different values for the same thing, such as a supplier spec
+   against an internal standard. Questions the corpus cannot answer become a
+   "missing documentation" list.
+4. **Bring-your-own-RAG evaluation.** Customers point us at *their* RAG
+   endpoint. We score it against the frozen GT, on every release, like CI for
+   their assistant. This is the benchmark as a product.
+5. **Table lookup.** Tolerance and limit tables are turned into structured
+   rows, so "max undercut for 8 mm, level C" is a lookup, not a
+   language-model guess.
+6. **Fast human review.** A keyboard-driven accept, edit or reject screen for
+   QA pairs, with the evidence highlighted. Reviewer agreement is tracked, and
+   the human-audited precision is published with every dataset version.
+7. **Domain packs.** Glossary, abbreviations and unit normalisation per
+   industry (welding, automotive, pharma), so prompts and matching understand
+   "HAZ", "WPS", "Rz" and similar terms.
+
+---
+
 ## 6. Phased roadmap
 
 | Phase | Deliverable | Exit criteria |
@@ -251,8 +346,10 @@ penetration test before real customer data goes in.
 | **0 — Hardening basics** (can start now, no cluster needed) | Dockerfiles, pinned deps, auth middleware, upload validation, pickle → JSON, spans off by default, CI security scans | All tests green; unauthenticated requests get 401; container runs as non-root |
 | **1 — Pilot on k8s** (needs cluster access) | Helm chart: API, Postgres, Redis, MinIO or S3, one worker type; per-document tasks; 100–500 document run | End-to-end on 500 docs; measured docs/hour and $/doc feed the §3 estimates |
 | **2 — Scale path** | Split worker pools, KEDA autoscaling, OpenSearch, TEI, LLM gateway with atomic budget | 5k docs ingested and indexed; resumes after a killed pod with no duplicate LLM spend |
-| **3 — Benchmark v1** | Stratified sampling, dedup clusters, uniqueness gate, multi-gold, human-audit UI, frozen dataset | 20k-doc corpus, 3–5k QA, audited GT precision reported |
+| **3 — Benchmark v1** | Stratified sampling, dedup clusters, uniqueness gate, multi-gold, human-audit UI, frozen dataset; hard-document corpus in CI (§5b) | 20k-doc corpus, 3–5k QA, audited GT precision reported; every document class ≥ 90% page coverage |
+| **3b — Continuous updates** | Bucket watcher, hash-based intake, incremental index upsert, QA retire/regenerate, dataset minor versions, nightly consistency job (§5c) | Adding 100 PDFs updates index and GT without a full rerun; a changed PDF retires exactly the affected pairs |
 | **4 — Productization** | Multi-tenant, roles, audit log, retention, dashboards, alerts, external pentest | Pentest findings closed; runbook written; SLOs defined |
+| **5 — Industrial features** | Benchmark → deploy assistant, revision alerts, contradiction/gap finder, BYO-RAG evaluation (§5d, items 1–4 first) | Pilot users confirm time saved on a real task |
 
 ---
 
