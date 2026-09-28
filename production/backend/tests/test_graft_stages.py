@@ -130,6 +130,25 @@ def test_traced_llm_spans_and_budget(tmp_path):
             llm.generate("more " * 200)
 
 
+def test_bad_pdf_is_quarantined_and_uppercase_ext_is_picked_up(mgr: RunManager):
+    """One corrupt upload must not fail the run; '.PDF' must not be ignored."""
+    import json
+
+    run_id = mgr.prepare_run({"docling_page_cap": 4}, pipeline="graft_p3")
+    up = mgr.data_dir / run_id / "uploads"
+    shutil.copy(PDF, up / "GOOD.PDF")
+    (up / "broken.pdf").write_bytes(b"%PDF-1.4 this is not really a pdf")
+    mgr.launch_run(run_id)
+    mgr.wait(run_id, timeout=300)
+
+    run = mgr.store.get_run(run_id)
+    assert run["status"] == "completed", run
+    arts = {a["name"]: a for a in mgr.store.list_artifacts(run_id)}
+    assert "facts_GOOD.json" in arts
+    failed = json.loads(Path(arts["failed_docs.json"]["path"]).read_text())
+    assert set(failed) == {"broken"}
+
+
 def test_run_budget_is_shared_across_stages(tmp_path):
     """max_cost_usd caps the whole run: extract, graph and qagen share one budget."""
     import threading
