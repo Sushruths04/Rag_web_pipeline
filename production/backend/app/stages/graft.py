@@ -72,10 +72,39 @@ def _require(state: dict, key: str, produced_by: str) -> Any:
 
 
 def _docs(ctx: StageContext) -> list[tuple[str, str]]:
-    pdfs = sorted((ctx.run_dir / "uploads").glob("*.pdf"))
+    # case-insensitive: "REPORT.PDF" must not be silently ignored on Linux
+    pdfs = sorted(
+        p for p in (ctx.run_dir / "uploads").iterdir()
+        if p.is_file() and p.suffix.lower() == ".pdf"
+    ) if (ctx.run_dir / "uploads").is_dir() else []
     if not pdfs:
         raise RuntimeError("no PDFs uploaded — the graft pipeline needs at least one PDF")
     return [(p.stem, str(p)) for p in pdfs]
+
+
+def _drop_doc(ctx: StageContext, state: dict, doc_id: str, exc: BaseException) -> None:
+    """Quarantine one bad document instead of failing the whole run.
+
+    Removing it from ``profiles`` is what excludes it from every later stage,
+    since they all iterate ``profiles``.
+    """
+    state.setdefault("failed_docs", {})[doc_id] = {
+        "stage": ctx.stage, "error": f"{type(exc).__name__}: {exc}"[:500],
+    }
+    state.get("profiles", {}).pop(doc_id, None)
+    ctx.log("error", f"{doc_id}: skipped at {ctx.stage} — {type(exc).__name__}: {exc}")
+    art = ctx.run_dir / "artifacts" / "failed_docs.json"
+    art.write_text(json.dumps(state["failed_docs"], indent=1), encoding="utf-8")
+    ctx.artifact("failed_docs.json", art, kind="json")
+
+
+def _require_docs_left(ctx: StageContext, state: dict) -> None:
+    if not state.get("profiles"):
+        raise RuntimeError(
+            f"every document failed by stage {ctx.stage!r}: "
+            f"{json.dumps(state.get('failed_docs', {}))[:1000]}"
+        )
+    ctx.metric("docs_failed", len(state.get("failed_docs", {})))
 
 
 # -- Track 1 stages ---------------------------------------------------------
@@ -88,28 +117,35 @@ def profile_stage(ctx: StageContext) -> None:
     docs = _docs(ctx)
     state = _load_state(ctx)
     profiles: dict[str, Any] = {}
+    state["profiles"] = profiles
     total_pages = 0
     for i, (doc_id, path) in enumerate(docs, 1):
         ctx.check_cancel()
-        with ctx.span("processing", f"profile_{doc_id}", input={"path": path}) as sp:
-            prof = profile_pdf(path, doc_id)
-            profiles[doc_id] = prof
-            total_pages += prof.page_count
-            sp.output = {
-                "pages": prof.page_count,
-                "doc_type": prof.doc_type_guess,
-                "backend": prof.recommended_backend,
-                "scanned": prof.scanned,
-            }
+        try:
+            with ctx.span("processing", f"profile_{doc_id}", input={"path": path}) as sp:
+                prof = profile_pdf(path, doc_id)
+                if prof.page_count <= 0:
+                    raise ValueError("PDF has no readable pages")
+                profiles[doc_id] = prof
+                total_pages += prof.page_count
+                sp.output = {
+                    "pages": prof.page_count,
+                    "doc_type": prof.doc_type_guess,
+                    "backend": prof.recommended_backend,
+                    "scanned": prof.scanned,
+                }
+        except Exception as e:  # corrupt / encrypted / not really a PDF
+            _drop_doc(ctx, state, doc_id, e)
+            continue
         ctx.log(
             "info",
             f"{doc_id}: {prof.page_count} pages, type={prof.doc_type_guess}, "
             f"backend={prof.recommended_backend}",
         )
         ctx.progress(i, len(docs), doc_id)
-    state["profiles"] = profiles
     _save_state(ctx, state)
-    ctx.metric("docs", len(docs))
+    _require_docs_left(ctx, state)
+    ctx.metric("docs", len(profiles))
     ctx.metric("total_pages", total_pages)
 
 
@@ -125,17 +161,25 @@ def ingest_stage(ctx: StageContext) -> None:
     page_cap = int(ctx.config.get("docling_page_cap", 60))
     ingests: dict[str, Any] = {}
     total_units = 0
-    for i, (doc_id, prof) in enumerate(profiles.items(), 1):
+    n = len(profiles)
+    for i, (doc_id, prof) in enumerate(list(profiles.items()), 1):
         ctx.check_cancel()
-        with ctx.span("processing", f"ingest_{doc_id}", input={"backend": prof.recommended_backend}) as sp:
-            ing = ingest_document(prof, docling_page_cap=page_cap)
-            ingests[doc_id] = ing
-            total_units += ing.n_units
-            sp.output = {"units": ing.n_units, "chars": ing.char_count, "backend": ing.backend_used}
+        try:
+            with ctx.span("processing", f"ingest_{doc_id}", input={"backend": prof.recommended_backend}) as sp:
+                ing = ingest_document(prof, docling_page_cap=page_cap)
+                if ing.n_units == 0:
+                    raise ValueError("no text extracted (empty, image-only without OCR, or damaged)")
+                ingests[doc_id] = ing
+                total_units += ing.n_units
+                sp.output = {"units": ing.n_units, "chars": ing.char_count, "backend": ing.backend_used}
+        except Exception as e:
+            _drop_doc(ctx, state, doc_id, e)
+            continue
         ctx.log("info", f"{doc_id}: {ing.n_units} units, {ing.char_count} chars via {ing.backend_used}")
-        ctx.progress(i, len(profiles), doc_id)
+        ctx.progress(i, n, doc_id)
     state["ingests"] = ingests
     _save_state(ctx, state)
+    _require_docs_left(ctx, state)
     ctx.metric("units", total_units)
 
 
@@ -148,21 +192,29 @@ def chunk_stage(ctx: StageContext) -> None:
     ingests = _require(state, "ingests", "ingest")
     chunk_results: dict[str, Any] = {}
     total_chunks = 0
-    for i, doc_id in enumerate(profiles, 1):
+    n = len(profiles)
+    for i, doc_id in enumerate(list(profiles), 1):
         ctx.check_cancel()
-        with ctx.span("processing", f"chunk_{doc_id}") as sp:
-            cr = agentic_chunk(profiles[doc_id], ingests[doc_id])
-            chunk_results[doc_id] = cr
-            total_chunks += len(cr.chunks)
-            sp.output = {"chunks": len(cr.chunks), "strategy": cr.strategy}
+        try:
+            with ctx.span("processing", f"chunk_{doc_id}") as sp:
+                cr = agentic_chunk(profiles[doc_id], ingests[doc_id])
+                if not cr.chunks:
+                    raise ValueError("chunker produced no chunks")
+                chunk_results[doc_id] = cr
+                total_chunks += len(cr.chunks)
+                sp.output = {"chunks": len(cr.chunks), "strategy": cr.strategy}
+        except Exception as e:
+            _drop_doc(ctx, state, doc_id, e)
+            continue
         ctx.log("info", f"{doc_id}: {len(cr.chunks)} chunks via strategy={cr.strategy}")
         # chunks are the contract with the RAG track — persist per doc
         art = ctx.run_dir / "artifacts" / f"chunks_{doc_id}.json"
         art.write_text(json.dumps(cr.chunks, ensure_ascii=False), encoding="utf-8")
         ctx.artifact(f"chunks_{doc_id}.json", art, kind="json")
-        ctx.progress(i, len(profiles), doc_id)
+        ctx.progress(i, n, doc_id)
     state["chunk_results"] = chunk_results
     _save_state(ctx, state)
+    _require_docs_left(ctx, state)
     ctx.metric("chunks", total_chunks)
 
 
