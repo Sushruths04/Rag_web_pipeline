@@ -24,3 +24,7 @@ datacache/
 .DS_Store
 Thumbs.db
 .worktrees/
+
+# scale-up work: local data stores and run artifacts
+corpus_store/
+docs/results/raw/
