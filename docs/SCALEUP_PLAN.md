@@ -220,3 +220,11 @@ The honest claim is that GRAFT is the only pipeline found that *generates verifi
 - **Estimates on one A100 80 GB (to be measured with `vllm bench serve`):** 10 PDFs in ~3–5 min (demo); 100 PDFs in ~20–40 min; 1000 PDFs in ~3–6 h (overnight).
 - **Phase order:** A web app fast and demo-ready (only the vLLM pod in the cluster) → B everything on Kubernetes → C modern RAG side + recommender → D GT upgrades → E Studio.
 - **2026 landscape:** GT competitors are TRIAD (unanswerable questions), MiRAGE (multimodal), MHTS/GRADE (difficulty), DataMorgana (personas), and the TREC 2026 RAG track (nugget coverage + citation support). On the RAG side, current arms are Qwen3 embeddings/rerankers, contextual retrieval, late chunking, RAPTOR/GraphRAG, visual retrieval (ColQwen/ViDoRe V3), adaptive routing, agentic multi-step, and PageIndex. Verdict: the GT core is strong on grounding and verification but not yet rock solid; the candidate RAG pipelines we test use 2023-era models and need upgrading most.
+
+---
+
+## Errata after independent review (2026-12-06)
+- Speed: the "~4 LLM calls/page" figure was a target, not an estimate. Counted from the code, it is ~27–38 calls/page today. The 20–40 min (100 PDFs) and 3–6 h (1000 PDFs) figures hold only after call reduction (IMPLEMENTATION_PLAN WP2a) and must be measured on the A100.
+- "484 QA, 3/5 PASS" combined numbers from different runs; quote results by run id.
+- ekimetrics adaptive-chunking does include a downstream RAG evaluation step; the "never measures retrieval or answer quality" claim is withdrawn.
+- See IMPLEMENTATION_PLAN.md, "Independent review and response", for the full list of corrections and the revised order.

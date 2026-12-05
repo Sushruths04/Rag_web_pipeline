@@ -1,6 +1,6 @@
 # Implementation Plan: Corpus Store, Speed, Robustness, GT and RAG Upgrades
 
-Branch: `scaleup-a100` (in `/home/laptop/GRAFT/Rag_web_pipeline`). Status: **plan v1.1, checked against the code (see "Plan verification"); nothing built yet.**
+Branch: `scaleup-a100` (in `/home/laptop/GRAFT/Rag_web_pipeline`). Status: **plan v2.0: v1.1 plus an independent review (see "Independent review and response", which overrides earlier sections where they conflict); nothing built yet.**
 Companion to `SCALEUP_PLAN.md` (the why). This file is the how: work packages, files, tests, order, and the A100 day-1 runbook.
 
 ## Ground rules
@@ -218,7 +218,62 @@ Each assumption in this plan was checked in the source. Results:
 
 ---
 
-## Order and realistic timing
+## Independent review and response (v2.0, 2026-12-06)
+
+An independent reviewer (another AI agent, prompt in `docs/REVIEW_PROMPT.md`) re-read the code, ran the offline tests and an engine dry run, and measured prompt token sizes. Its verdict: **build with changes. Pilot 10 PDFs first; hold the 100–1000-PDF promise and the "best RAG strategy" claim until held-out evidence supports them.** I re-checked the main findings in the code before accepting them.
+
+### Corrections to my own plan
+- **N2 was wrong.** Chunks beyond the cap get rule-based facts (`extract.py:~477`), not silently dropped. The real issue is the counters (F7). B13 is replaced by F7.
+- **V1:** the stage snapshot is a pickle (overwritten in place), not JSON.
+- **V11:** the server's concurrency limit does not create parallel requests. Graph classification and web QA loop serially (`graph/typed_sfg.py:308`, `allpdf/pipeline.py:317`).
+- **N3 restated:** over-cap table PDFs skip Docling. The memory risk is OCR-routed PDFs and explicit page ranges.
+- **Speed:** "4 LLM calls/page" was a target, not an estimate. Counted from the code, it is **~27–38 calls/page** (segmentation, up to 3 rewrites per span, containment, one call per uncached edge, question + answer per chain). At the current call count, 100 PDFs is ~6–35 h. **Hitting the speed targets now depends on cutting calls (new WP2a), not only on serving.**
+- **SCALEUP_PLAN errors:** (a) adaptive-chunking *does* include a downstream RAG step, so that claim is removed; (b) "484 QA, 3/5 PASS" mixed two runs; quote runs by run id.
+
+### Finding-by-finding response
+| ID | Finding (short) | Re-checked | Response |
+|---|---|---|---|
+| F1 | Lexical 60% overlap gives a contradictory chunk full credit | ✅ `matching.py:25-36` | **Accept, P0.** Score against source evidence spans (union across retrieved chunks, alternative valid passages); NLI/negation check for answer support; rename the current metric "lexical overlap" |
+| F2 | Live and imported GT pass different gates | ✅ by reading (`graft.py:438-491` vs `answer_first_v2.py`) | **Accept, P0.** Stamp every pair with generator, gate version, checks run and scores; report by route; the demo states which route it shows |
+| F3 | Winner chosen and scored on the same questions | ✅ `graft.py:700-712,776-790` | **Accept, P0.** Frozen document-family holdout; paired, clustered uncertainty |
+| F4 | Edge cache key uses model "unknown" via TracedLLM; parse failures cached as "no edge" | ✅ `edge_classifier.py:333`, `graft.py:292` | **Accept, P0.** Expose the model on TracedLLM; key includes model + revision + prompt version; invalidate "unknown"; parse failure ≠ rejection |
+| F5 | Uploads overwrite by basename; prefix doc matching (empty doc matches all) | ✅ `main.py:65`, `graft.py:509-511` | **Accept, P0.** Content-addressed uploads with aliases; exact manifest mapping; reject empty or ambiguous |
+| F6 | Fact offsets measured after cleaning; spans copy all chunk bboxes | not yet re-checked | **Accept pending test**: offset map to source units; table facts need row/column/header/unit |
+| F7 | Fallback counters understate rule-based share; default 0.5 marked "known" | partly (counter logic at `extract.py:~480`) | **Accept**: per-chunk outcome + reason recorded |
+| F8 | Cost cap per stage, post-hoc, estimated tokens; broad excepts | not yet re-checked | **Accept**: one shared run budget; separate cancel/budget/endpoint errors from bad content |
+| F9 | Killed worker strands a run; retry lacks in-memory objects; torn pickles | not yet re-checked | **Accept**: worker-exit detection, atomic writes, rehydrate on retry, kill-and-resume test |
+| F10 | Sweep recomputes full scoring per query and top-k | not yet re-checked | **Accept**: rank once per query and arm to max depth, then slice; batch queries |
+| F11 | Trace and state writes grow huge at scale | plausible | **Accept**: per-document artifacts, batched telemetry, sampled payloads |
+| F12 | PDF text flows into prompts and traces | ✅ (known) | **Accept**: validate outputs against source ids and quotes; log status and usage, not payloads, by default |
+| F13 | Scans pass ingest checks; shared mutable `last_obs` | not yet re-checked | **Accept**: OCR coverage must be positive; return observations per document |
+| F14 | Mixed-run reporting | ✅ | **Accept**: errata in SCALEUP_PLAN; quote by run id |
+
+### Where I disagree or add
+- **Speed is a demo requirement, not a stretch goal.** The reviewer cuts call-reduction from the first build. I keep it, but as **WP2a, measured first**: count calls per stage on the 10-PDF pilot, then cut the biggest ones. Candidates: at most 1 rewrite with skip when already self-contained; containment merged into the rewrite response; edge calls only for top-k prefiltered pairs per fact; QA for the needed N chains, not all. Each cut is A/B-checked for gate pass rate and evidence quality.
+- **KV cache:** the reviewer's 1.5 GiB per sequence is for a full 16k context. Our prompts are ~0.2–1.2k input tokens with short outputs (~0.1–0.2 GiB each), so ~50 GiB of KV holds a few hundred of them. Concurrency is limited by our serial loops, not the A100. Parallelising graph and QA loops (thread-safe, F13) is therefore part of WP2a.
+
+### Revised build order (supersedes "Order and realistic timing")
+| When | Work | Exit condition |
+|---|---|---|
+| Day 1 a.m. | Environment (approved step). Pin and cache the embedding and reranker models. Make the offline 19-stage import run repeatable | the test that failed at `vector_index` passes; full run gives GT artifact, leaderboard, report |
+| Day 1 p.m. | **P0 fixes:** F5 (content-addressed uploads, exact mapping), F4 (edge cache key), N1 (one Docling routing default), F7 (outcome counters) | regression tests: ambiguous edition, empty doc id, 81 chunks, within-cap fallback, 24-page table PDF with correct last-page fact and table cell evidence |
+| Day 2 a.m. | **F3** frozen holdout split; **F1** evidence-based scoring next to the lexical score; **F2** gate/generator stamps | a test where lexical and evidence scores disagree (reversed requirement, split evidence) |
+| Day 2 p.m. | Stage call/time counters (WP2a instrumentation); atomic writes, worker-death and cancel tests (F9); pinned vLLM manifest + benchmark script; rehearse the offline demo | cold/warm timing report; kill-and-resume test passes |
+| A100 day 1 | Verify hardware, image, model revision, kernel and KV capacity. 1 prose + 1 table PDF, then 10 PDFs cold and warm; concurrency sweep until throughput plateaus | measured calls/page, tokens, stage times, fallback share; projection for 100 from measurements |
+| After | WP2a call cuts (A/B checked), then the 100-PDF run; then the WP1 store as **per-document immutable artifacts + a small SQLite manifest** (reviewer's simpler design), then WP4 and WP5 against the frozen holdout |
+
+**Cut from the demo:** Corpus tab, Postgres, cross-document graph, agentic arms, model grid, router, personas, figure QA, audit UI, and any promise of an overnight 1000-PDF run before measurements.
+
+### Decisions still open (from the review)
+1. Which GT does the demo promise: imported answer-first GT, live web GT, or both, clearly labelled?
+2. What counts as valid evidence in a standard (editions, equivalent clauses, informative annexes, table headers)?
+3. The workload behind the time target (pages, scans, QA per doc, cold vs warm, retrieval eval included or not).
+4. Who labels the blind holdout sample, and what error rate blocks a recommendation?
+5. What exactly is reserved on the cluster (A100 variant, sharing, CPU/RAM, PVC mode)?
+
+---
+
+## Order and realistic timing (v1.1, superseded by the revised build order above)
 
 | When | Work |
 |---|---|
