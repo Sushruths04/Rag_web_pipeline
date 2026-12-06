@@ -220,7 +220,12 @@ def extract_stage(ctx: StageContext) -> None:
             )
             extracts[doc_id] = res
             total += res.n_facts
-            sp.output = {"facts": res.n_facts, "canonical": res.n_canonical, "path": res.extraction_path}
+            sp.output = {"facts": res.n_facts, "canonical": res.n_canonical,
+                         "path": res.extraction_path, "chunk_outcomes": res.chunk_outcomes}
+        fb = res.chunk_outcomes.get("llm_error_fallback", 0) + res.chunk_outcomes.get("llm_empty_fallback", 0)
+        if fb:
+            ctx.log("warning", f"{doc_id}: {fb} chunk(s) fell back to rule-based extraction "
+                    f"({res.chunk_outcomes})")
         ctx.log("info", f"{doc_id}: {res.n_facts} facts ({res.extraction_path}), {res.n_canonical} canonical")
         ctx.progress(i, len(profiles), doc_id)
     state["extracts"] = extracts

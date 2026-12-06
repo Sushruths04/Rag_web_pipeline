@@ -22,7 +22,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import List, Optional, TYPE_CHECKING
+from typing import Dict, List, Optional, TYPE_CHECKING
 
 from loguru import logger
 
@@ -140,6 +140,12 @@ def _expand_short_fact(canonical: str, chunk_text: str) -> str:
     return canonical
 
 
+CHUNK_OUTCOME_KEYS = (
+    "llm_ok", "llm_empty_fallback", "llm_error_fallback", "cached",
+    "rule_beyond_cap", "rule_only",
+)
+
+
 @dataclass
 class ExtractResult:
     doc_id: str
@@ -155,6 +161,9 @@ class ExtractResult:
     llm_total_sec: float = 0.0
     rule_total_sec: float = 0.0
     llm_chunk_sec_list: List[float] = field(default_factory=list)  # time per LLM chunk
+    # Review F7: where every chunk's facts came from. Fallbacks used to be
+    # invisible: a doc whose LLM calls all failed still reported path="mixed".
+    chunk_outcomes: Dict[str, int] = field(default_factory=dict)
 
     def summary(self) -> dict:
         avg_llm = (
@@ -173,6 +182,7 @@ class ExtractResult:
             "llm_total_sec": round(self.llm_total_sec, 2),
             "rule_total_sec": round(self.rule_total_sec, 2),
             "llm_avg_sec_per_chunk": avg_llm,
+            "chunk_outcomes": dict(self.chunk_outcomes),
         }
 
 
@@ -401,6 +411,7 @@ def extract_sfu_facts(
             workers = 1
     workers = max(1, int(workers))
 
+    outcomes: Dict[str, int] = {k: 0 for k in CHUNK_OUTCOME_KEYS}
     if use_llm:
         t_llm_start = time.time()
         llm_chunks = list(enumerate(chunks[:llm_cap]))
@@ -446,14 +457,17 @@ def extract_sfu_facts(
         for i, chunk in llm_chunks:
             kind, payload = per_chunk[i]
             if kind == "cached":
+                outcomes["cached"] += 1
                 facts.extend(payload)  # already cached; no re-write, no timing
                 continue
             if kind == "error":
+                outcomes["llm_error_fallback"] += 1
                 llm_failures += 1
                 chunk_facts = _rule_based_facts(doc_id, [chunk], id_offset=len(facts))
                 llm_chunk_times.append(float(payload))
             else:  # "llm"
                 llm_facts, elapsed = payload
+                outcomes["llm_ok" if llm_facts else "llm_empty_fallback"] += 1
                 chunk_facts = llm_facts or _rule_based_facts(
                     doc_id, [chunk], id_offset=len(facts)
                 )
@@ -477,6 +491,7 @@ def extract_sfu_facts(
             facts.extend(rb)
         rule_total = time.time() - t_rb_start
         n_rule = max(0, len(chunks) - llm_cap)
+        outcomes["rule_beyond_cap"] = n_rule
 
         extraction_path = (
             "rule_based" if llm_cap == 0 else
@@ -488,6 +503,7 @@ def extract_sfu_facts(
         rule_total = time.time() - t_rb_start
         llm_total = 0.0
         n_rule = len(chunks)
+        outcomes["rule_only"] = n_rule
         extraction_path = "rule_based"
 
     # Deduplicate fact_ids (can collide if chunk_idx * 1000 + span_idx wraps).
@@ -530,4 +546,5 @@ def extract_sfu_facts(
         llm_total_sec=llm_total,
         rule_total_sec=rule_total,
         llm_chunk_sec_list=llm_chunk_times,
+        chunk_outcomes=outcomes,
     )
