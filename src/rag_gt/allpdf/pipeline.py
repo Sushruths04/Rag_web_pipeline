@@ -32,6 +32,8 @@ import time
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
+from rag_gt.allpdf.ingest import DEFAULT_DOCLING_PAGE_CAP
+
 from loguru import logger
 
 from rag_gt.allpdf.chunk import agentic_chunk
@@ -510,7 +512,7 @@ def run_doc_pipeline(
     min_page_gap: int = 1,
     score_necessity: bool = False,
     llm_chunk_cap: int = 80,
-    docling_page_cap: Optional[int] = None,
+    docling_page_cap: int = DEFAULT_DOCLING_PAGE_CAP,
     seed: int = 42,
     extract_only: bool = False,
     extract_workers: Optional[int] = None,
@@ -879,7 +881,7 @@ def main() -> int:
                     help="Run Stages 0-4 with LLM then stop (writes s4_facts). "
                          "Per-chunk extraction is cached, so re-running resumes; "
                          "use scripts/resume_from_s4.py for Stages 5-7.")
-    ap.add_argument("--docling-page-cap", type=int, default=None,
+    ap.add_argument("--docling-page-cap", type=int, default=DEFAULT_DOCLING_PAGE_CAP,
                     help="Docling page bound (default: GRAFT_DOCLING_PAGE_CAP or 60)")
     ap.add_argument("--seed", type=int, default=42)
     args = ap.parse_args()

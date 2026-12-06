@@ -22,6 +22,8 @@ import time
 from pathlib import Path
 from typing import List, Optional, Tuple
 
+from rag_gt.allpdf.ingest import DEFAULT_DOCLING_PAGE_CAP
+
 from loguru import logger
 
 from rag_gt.allpdf.chunk import agentic_chunk
@@ -44,7 +46,7 @@ def _discover(args) -> List[Tuple[str, str]]:
 
 
 def run_pipeline(
-    docs: List[Tuple[str, str]], out_dir: str, docling_page_cap: Optional[int] = None
+    docs: List[Tuple[str, str]], out_dir: str, docling_page_cap: int = DEFAULT_DOCLING_PAGE_CAP
 ) -> dict:
     out = Path(out_dir)
     ckpt = out / "checkpoints"
@@ -163,7 +165,7 @@ def main() -> int:
     ap.add_argument("--input", help="PDF file or directory of PDFs")
     ap.add_argument("--manifest", help="corpus_manifest.json")
     ap.add_argument("--out-dir", default=None)
-    ap.add_argument("--docling-page-cap", type=int, default=None,
+    ap.add_argument("--docling-page-cap", type=int, default=DEFAULT_DOCLING_PAGE_CAP,
                     help="Docling page bound (default: GRAFT_DOCLING_PAGE_CAP or 60)")
     args = ap.parse_args()
     if not args.input and not args.manifest:

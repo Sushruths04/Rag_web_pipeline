@@ -27,6 +27,8 @@ import time
 from pathlib import Path
 from typing import List, Optional
 
+from rag_gt.allpdf.ingest import DEFAULT_DOCLING_PAGE_CAP
+
 from loguru import logger
 
 from rag_gt.allpdf.evaluate import evaluate_pairs
@@ -43,7 +45,7 @@ def run_and_evaluate(
     target_chains: int = 8,
     chain_depth: int = 2,
     llm_chunk_cap: int = 30,
-    docling_page_cap: Optional[int] = None,
+    docling_page_cap: int = DEFAULT_DOCLING_PAGE_CAP,
     seed: int = 42,
 ) -> dict:
     """Run pipeline + Stage 10 evaluation for one document."""
@@ -100,7 +102,7 @@ def run_corpus(
     target_chains: int = 8,
     chain_depth: int = 2,
     llm_chunk_cap: int = 30,
-    docling_page_cap: Optional[int] = None,
+    docling_page_cap: int = DEFAULT_DOCLING_PAGE_CAP,
 ) -> dict:
     """Run the pipeline on every doc in the corpus and collect results."""
     out = Path(out_dir)
@@ -195,7 +197,7 @@ def main() -> int:
     ap.add_argument("--target-chains", type=int, default=8)
     ap.add_argument("--chain-depth", type=int, default=2)
     ap.add_argument("--llm-chunk-cap", type=int, default=30)
-    ap.add_argument("--docling-page-cap", type=int, default=None,
+    ap.add_argument("--docling-page-cap", type=int, default=DEFAULT_DOCLING_PAGE_CAP,
                     help="Docling page bound (default: GRAFT_DOCLING_PAGE_CAP or 60)")
     ap.add_argument("--doc-ids", nargs="+", help="Subset of docs to run (default: all)")
     args = ap.parse_args()
