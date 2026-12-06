@@ -15,6 +15,7 @@ retry lands on a stage whose carry is gone, the stage raises with a clear
 from __future__ import annotations
 
 import json
+import time
 import pickle
 import sys
 from pathlib import Path
@@ -349,9 +350,20 @@ class TracedLLM:
         with self._ctx.span(
             "llm", f"{self._role}.generate", input={"prompt": prompt[:_PAYLOAD_CAP]}
         ) as sp:
-            out = self._inner.generate(prompt, temperature=temperature, max_tokens=max_tokens)
+            t0 = time.perf_counter()
+            try:
+                out = self._inner.generate(prompt, temperature=temperature, max_tokens=max_tokens)
+            except Exception:
+                self._ctx.count("llm_errors")
+                raise
             tok_in = len(prompt) // 4  # char-estimate, same convention as cost_tracker
             tok_out = len(out) // 4
+            # WP2a: per-stage call/time/token counters
+            self._ctx.count("llm_calls")
+            self._ctx.count("llm_sec", time.perf_counter() - t0)
+            self._ctx.count("llm_tokens_in_est", tok_in)
+            self._ctx.count("llm_tokens_out_est", tok_out)
+            self._ctx.count(f"llm_calls.{self._role}")
             cost = tok_in / 1e6 * self._price_in + tok_out / 1e6 * self._price_out
             sp.output = {"text": out[:_PAYLOAD_CAP]}
             sp.tokens_in = tok_in

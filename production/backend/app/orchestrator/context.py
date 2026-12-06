@@ -106,6 +106,11 @@ class StageContext:
         self.config = config
         self._put = put
         self._cancel = cancel
+        self.counters: dict[str, float] = {}
+
+    def count(self, name: str, amount: float = 1) -> None:
+        """Accumulate a per-stage counter (WP2a); the runner reports it."""
+        self.counters[name] = self.counters.get(name, 0) + amount
 
     # -- events --------------------------------------------------------------
 
