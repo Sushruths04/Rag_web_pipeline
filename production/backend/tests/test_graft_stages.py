@@ -286,6 +286,12 @@ def test_full_graft_import_mode_end_to_end(mgr: RunManager):
     assert {"chunk_id", "score", "relevant", "text"} <= set(cand)
     assert metrics["final_f1"] > 0
 
+    # WP2a: per-stage profile; import mode spends no LLM calls, evidence scoring uses NLI
+    prof = _json.loads(Path(arts["stage_profile.json"]["path"]).read_text(encoding="utf-8"))
+    assert len(prof["stages"]) == 19
+    assert prof["totals"].get("llm_calls", 0) == 0
+    assert prof["stages"]["final_eval"].get("nli_requests", 0) > 0
+
     # self-contained HTML report
     report = Path(arts["report.html"]["path"]).read_text(encoding="utf-8")
     assert "Auto-tune leaderboard" in report
