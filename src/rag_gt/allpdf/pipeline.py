@@ -283,8 +283,12 @@ def _run_qgen(
     answer_llm,
     *,
     score_necessity: bool = False,
+    obs_out: Optional[dict] = None,
 ) -> List[dict]:
     """Stage 7: generate Q&A pairs from fact chains.
+
+    ``obs_out``, when given, receives this call's observability stats. Use it
+    when several papers run concurrently: ``_run_qgen.last_obs`` is shared.
 
     When score_necessity is True, every multi-hop pair gets a leave-one-out
     necessity_score (local NLI, no API cost).
@@ -494,6 +498,8 @@ def _run_qgen(
         "qgen_avg_sec": avg_q,
         "agen_avg_sec": avg_a,
     }
+    if obs_out is not None:
+        obs_out.update(_run_qgen.last_obs)  # type: ignore[attr-defined]
     return pairs
 
 
