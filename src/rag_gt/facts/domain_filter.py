@@ -146,6 +146,34 @@ _BARE_NUMBERED_HEADING_RE = re.compile(r"^\s*\d{1,2}\s+[A-Z][A-Za-z]")
 _TERMINAL_PUNCT_RE = re.compile(r"[.?!]\s*$")
 
 
+# A single academic reference-list entry (night run 2026-12-06: 71/1224 QA
+# pairs on arXiv papers asked "What journal published ...?"). The existing
+# rule needs a "Surname, I." prefix or a page range, so entries that start
+# with initials ("K. Zhou, B. Sisman, ...") or carry only a quoted title,
+# a venue and a year passed. An entry needs a year plus >= 2 other cues; a
+# body sentence citing "(Wei et al., 2022)" has one cue and is kept.
+_BIB_YEAR_RE = re.compile(r"\b(?:19|20)\d\d[a-z]?\b")
+_BIB_QUOTED_TITLE_RE = re.compile(r"[\u201c\u201d\"][^\u201c\u201d\"]{15,}[\u201c\u201d\"]")
+_BIB_VENUE_RE = re.compile(
+    r"\b(?:Phys\.|Rev\.|Proc\.|Lett\.|Trans\.|vol\.\s*\d|no\.\s*\d|pp\.\s*\d|"
+    r"arXiv(?::|\s)\s*\d{4}\.\d{4,5}|doi:|In:\s|NeurIPS|ICML|ICLR|CVPR|ACL|EMNLP)",
+    re.I,
+)
+_BIB_AUTHORS_RE = re.compile(
+    r"^(?:[A-Z]\.\s?){1,3}[A-Z][a-z]+,|^[A-Z][a-z]+,\s(?:[A-Z]\.\s?){1,3}[,.]|"
+    r"(?:[A-Z]\.\s?){1,3}[A-Z][a-z]+,\s(?:[A-Z]\.\s?){1,3}[A-Z][a-z]+"
+)
+
+
+def is_bibliography_entry(text: str) -> bool:
+    t = " ".join((text or "").split())
+    if not _BIB_YEAR_RE.search(t):
+        return False
+    cues = sum(bool(r.search(t)) for r in (_BIB_QUOTED_TITLE_RE, _BIB_VENUE_RE, _BIB_AUTHORS_RE))
+    cues += bool(BIBLIOGRAPHY_RE.search(t))
+    return cues >= 2
+
+
 def is_bare_numbered_heading(text: str) -> bool:
     t = " ".join((text or "").split())
     if not _BARE_NUMBERED_HEADING_RE.match(t):
@@ -437,6 +465,8 @@ def fact_domain_reject_reason(fact: Fact) -> Optional[str]:
         return "named_citation_context"
     if CITATION_PREFIX_RE.match(text_ascii) and BIBLIOGRAPHY_RE.search(text_ascii):
         return "bibliography_or_citation"
+    if is_bibliography_entry(text):
+        return "bibliography_entry"
     if BIBLIOGRAPHY_RE.search(text_ascii) and PAGE_RANGE_RE.search(text_ascii):
         return "bibliography_or_citation"
     if PAGE_RANGE_RE.search(text_ascii) and len(text_ascii.split()) <= 16:
