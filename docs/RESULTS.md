@@ -22,3 +22,16 @@ Every entry: date, commit/tag, what was run, and the outcome. Numbers come from 
 Before the model pinning, the same runs gave 6 engine failures (torch 2.12 on 3.11.0rc1) and then 2 + 1 failures (models not cached offline). This is the failure the independent reviewer saw at `vector_index`.
 
 **Item 1 (offline import demo repeatable): done.**
+
+## Item 2: P0 fixes (branch wp3-robustness, 2026-12-06)
+
+| Finding | Commit | What changed | New tests |
+|---|---|---|---|
+| F5 uploads / doc identity | afeabab | Uploads stored by sha256 (duplicates once, same name + different content → `__<sha8>`), PDF/size validation before the run is created (422), `uploads/manifest.json`; imported GT matched exactly (doc_map → exact → `_full` → normalised exact), never by prefix; empty doc never matches | 17 (backend) |
+| F4 edge cache key | 485e7f3 | TracedLLM exposes `.model`; cache key = real model + prompt fingerprint; unknown model → persistent cache bypassed; parse failures no longer cached as "no edge"; `EDGE_STATS` counters | 8 engine + 4 backend |
+| N1 Docling page cap | 741a859, 89b4a77 | One default `DEFAULT_DOCLING_PAGE_CAP` (60, env `GRAFT_DOCLING_PAGE_CAP`) for the web and the engine (web was 8); over-cap fallback flagged `tables_skipped_over_cap` | 4 (engine) |
+| F7 outcome counters | ccc6ea0 | `ExtractResult.chunk_outcomes` (llm_ok / empty / error fallback / cached / beyond cap / rule-only); web logs fallbacks | 5 (engine) |
+
+After item 2: engine **801 passed, 4 skipped**; backend **69 passed** (`scripts/test_all.sh`).
+
+Note: 741a859 was committed with 4 failing engine tests (the shell pipeline hid the pytest exit code). 89b4a77 fixed them. From now on `scripts/test_all.sh` (set -euo pipefail) gates every commit.
