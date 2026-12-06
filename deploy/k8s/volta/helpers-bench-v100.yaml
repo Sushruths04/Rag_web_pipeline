@@ -1,0 +1,29 @@
+# Helper-model benchmark on one Tesla V100 16 GB (Volta, sm_70) while the A100 is
+# unavailable. No LLM and no API key here. Self-deletes after 3 h.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: graft-helpers-v100
+  namespace: isaac-sim
+  labels: {app: graft-bench, owner: graft}
+spec:
+  restartPolicy: Never
+  activeDeadlineSeconds: 10800
+  runtimeClassName: nvidia
+  nodeSelector:
+    nvidia.com/gpu.product: Tesla-V100-PCIE-16GB
+  containers:
+    - name: bench
+      image: pytorch/pytorch:2.7.1-cuda12.6-cudnn9-runtime
+      command: ["bash", "-lc", "nvidia-smi && sleep 10700"]
+      env:
+        - {name: HF_HOME, value: /work/hf}
+        - {name: PIP_CACHE_DIR, value: /work/pip}
+      resources:
+        requests: {cpu: "8", memory: 24Gi, nvidia.com/gpu: 1, ephemeral-storage: 20Gi}
+        limits: {cpu: "16", memory: 32Gi, nvidia.com/gpu: 1, ephemeral-storage: 30Gi}
+      volumeMounts:
+        - {name: work, mountPath: /work}
+  volumes:
+    - name: work
+      emptyDir: {sizeLimit: 30Gi}
