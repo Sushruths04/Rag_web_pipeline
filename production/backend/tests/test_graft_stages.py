@@ -245,9 +245,13 @@ def test_full_graft_import_mode_end_to_end(mgr: RunManager):
     pairs = [_json.loads(l) for l in lines]
     assert all(p["doc"].startswith("ecma404") for p in pairs)
     assert "question" in pairs[0] and "gold_chunk_ids" in pairs[0]
+    # provenance stamp on every imported pair (review F2)
+    assert all(p["gt_provenance"]["route"] == "imported" for p in pairs)
+    assert len({p["gt_provenance"]["generator"]["source_sha256"] for p in pairs}) == 1
 
     metrics = {m["name"]: m["value"] for m in mgr.store.list_metrics(run_id)}
     assert metrics["pairs_kept"] == len(lines)
+    assert metrics["pairs_route_imported"] == len(lines)
 
     # auto-tune leaderboard: 3 modes x 3 top_ks, exactly one winner
     lb = _json.loads(Path(arts["leaderboard.json"]["path"]).read_text(encoding="utf-8"))
@@ -289,6 +293,7 @@ def test_full_graft_import_mode_end_to_end(mgr: RunManager):
     hold_q = next(p["question"] for p in pairs if p["split"] == "holdout")
     assert hold_q[:40] in report
     assert "held-out pairs" in report
+    assert "Ground-truth source" in report and "imported pairs" in report
     assert "recall (lexical overlap)" in report and "recall (evidence" in report
 
 

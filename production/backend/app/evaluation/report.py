@@ -35,6 +35,33 @@ details { margin:4px 0; } summary { cursor:pointer; }
 """
 
 
+def _route_banner(gt_pairs: list[dict]) -> str:
+    """Which GT route this report shows (review F2): never leave it implicit."""
+    from app.gt_provenance import route_summary
+
+    summ = route_summary(gt_pairs)
+    parts = []
+    for route, n in sorted(summ["by_route"].items()):
+        ex = next((p["gt_provenance"] for p in gt_pairs
+                   if p.get("gt_provenance", {}).get("route") == route), {})
+        gen = ex.get("generator", {})
+        if route == "imported":
+            who = (f"imported from <code>{_esc(gen.get('source_file', '?'))}</code> "
+                   f"(sha256 {_esc(str(gen.get('source_sha256', ''))[:12])}…, "
+                   f"{_esc(gen.get('pipeline', ''))})")
+        elif route == "live":
+            who = (f"generated live by <code>{_esc(gen.get('gt_model'))}</code> "
+                   f"(answers: <code>{_esc(gen.get('answer_model'))}</code>)")
+        else:
+            who = "no provenance stamp"
+        checks = ", ".join(_esc(c["check"]) for c in ex.get("checks", [])) or "none recorded"
+        parts.append(f"<li><b>{n} {_esc(route)} pairs</b>: {who}. Checks passed: {checks}. "
+                     f"Gate version {_esc(ex.get('gate_version', '-'))}.</li>")
+    return ('<div class="note"><b>Ground-truth source.</b> Imported and live pairs pass '
+            'different checks; each pair carries a <code>gt_provenance</code> stamp.'
+            f'<ul style="margin:6px 0 0 18px">{"".join(parts)}</ul></div>')
+
+
 def _split_note(eval_results: dict) -> str:
     split = eval_results.get("split") or {}
     if split.get("mode") == "holdout":
@@ -127,6 +154,7 @@ def build_report(
 <div class="sub">run <b>{_esc(run_id)}</b> · corpus: {_esc(', '.join(docs))} · {ts}</div>
 <div class="cards">{cards}</div>
 
+{_route_banner(gt_pairs)}
 {_split_note(eval_results)}
 <h2>Method</h2>
 <div class="note">Every number on this page is computed <b>without an LLM judge</b>:
