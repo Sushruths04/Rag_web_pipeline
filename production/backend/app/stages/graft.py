@@ -844,6 +844,25 @@ def final_eval_stage(ctx: StageContext) -> None:
     mem["dense"].prime_queries([str(p.get("question", "")) for p in pairs])
     agg, rows = _eval_cell(ctx, mem, pairs, winner["retrieval"], winner["top_k"], span_cap)
 
+    # Evidence-based score beside the lexical one (review F1): numbers must
+    # match and the small local NLI model must entail each gold unit.
+    if ctx.config.get("eval_evidence", True):
+        from app.evaluation.matching import (
+            EVIDENCE_NLI_THRESHOLD, aggregate_evidence, score_pair_evidence,
+        )
+        from rag_gt.validation.nli_check import nli_batch
+
+        thr = float(ctx.config.get("evidence_nli_threshold", EVIDENCE_NLI_THRESHOLD))
+        by_qa = {p.get("qa_id"): p for p in pairs}
+        with ctx.span("processing", "evidence_scoring", input={"threshold": thr}) as sp:
+            for i, row in enumerate(rows):
+                ctx.check_cancel()
+                texts = [mem["bm25"].get_chunk_text(cid) for cid in row["retrieved"]]
+                row.update(score_pair_evidence(by_qa[row["qa_id"]], texts, nli_batch, thr))
+                ctx.progress(i + 1, len(rows), "evidence scoring")
+            agg["evidence"] = {**aggregate_evidence(rows), "nli_threshold": thr}
+            sp.output = agg["evidence"]
+
     results = {
         "winner": winner,
         "evaluated_on": "holdout" if split_info["mode"] == "holdout" else "all (no holdout)",
@@ -857,6 +876,10 @@ def final_eval_stage(ctx: StageContext) -> None:
                 "recall": round(r["recall"], 4), "precision": round(r["precision"], 4),
                 "precision_rw": round(r["precision_rw"], 4),
                 "hit": r["hit"], "retrieved": r["retrieved"],
+                **({"evidence_recall": round(r["evidence_recall"], 4),
+                    "evidence_hit": r["evidence_hit"],
+                    "evidence_unit_scores": r["evidence_unit_scores"]}
+                   if "evidence_recall" in r else {}),
             }
             for r in rows
         ],
@@ -871,6 +894,9 @@ def final_eval_stage(ctx: StageContext) -> None:
     ctx.metric("final_precision_rw", round(agg["precision_rw"], 4))
     ctx.metric("final_f1", round(agg["f1"], 4))
     ctx.metric("final_f1_rw", round(agg["f1_rw"], 4))
+    if "evidence" in agg:
+        ctx.metric("final_evidence_recall", round(agg["evidence"]["evidence_recall"], 4))
+        ctx.metric("final_evidence_hit_rate", round(agg["evidence"]["evidence_hit_rate"], 4))
     ctx.log(
         "info",
         f"final eval at {winner['config']}: recall={agg['recall']:.3f} "

@@ -70,11 +70,14 @@ def build_report(
         f'<div class="card"><div class="v">{_esc(v)}</div><div class="l">{_esc(l)}</div></div>'
         for l, v in [
             ("pairs evaluated", f'{agg["n"]} ({eval_results.get("evaluated_on", "all")})'),
-            ("recall", f"{agg['recall']:.3f}"),
+            ("recall (lexical overlap)", f"{agg['recall']:.3f}"),
+            *([("recall (evidence: numbers + NLI)", f"{agg['evidence']['evidence_recall']:.3f}"),
+               ("full-hit rate (evidence)", f"{agg['evidence']['evidence_hit_rate']:.3f}")]
+              if agg.get("evidence") else []),
             ("precision (rank-weighted)", f"{agg.get('precision_rw', agg['precision']):.3f}"),
             ("F1 (rank-weighted)", f"{agg.get('f1_rw', agg['f1']):.3f}"),
             ("raw precision@k", f"{agg['precision']:.3f}"),
-            ("full-hit rate", f"{agg['hit_rate']:.3f}"),
+            ("full-hit rate (lexical)", f"{agg['hit_rate']:.3f}"),
             ("winning config", winner["config"]),
         ]
     )
@@ -135,7 +138,14 @@ which is what makes the auto-tune leaderboard comparable, reproducible, and free
 Precision is reported <b>rank-weighted</b>: it credits ranking the gold evidence at
 the top instead of demanding every retrieved chunk be gold — a 1-evidence question
 retrieved at rank 1 scores 1.0, not 1/k. The raw precision@k column is kept for
-transparency.</div>
+transparency.
+<br><br><b>Two recall numbers.</b> The 60% token rule is a <b>lexical overlap</b>
+score: it can credit a chunk that contradicts the evidence, because negations and
+changed numbers share most tokens. The <b>evidence</b> recall keeps only chunks where
+every number in the evidence unit also appears, and a local NLI model
+(cross-encoder/nli-deberta-v3-base) judges that the best-matching sentences entail
+the unit. The leaderboard ranks configurations by the free lexical score; the
+evidence score is computed for the selected configuration on the held-out pairs.</div>
 
 <h2>Per-hop breakdown</h2>
 <table><tr><th>hop type</th><th>n</th><th>recall</th><th>precision_rw</th><th>raw precision</th><th>full-hit</th></tr>{hop_rows}</table>
