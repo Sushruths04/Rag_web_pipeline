@@ -1,0 +1,800 @@
+{
+ "label": "s100",
+ "run_id": "03cec10aec2a",
+ "status": "completed",
+ "wall_s": 4681.5,
+ "model": "Qwen/Qwen3.8-27B",
+ "n_pdfs": 100,
+ "pages": 1580,
+ "reused_extract": 50,
+ "config": {
+  "llm_mode": "live",
+  "llm_chunk_cap": 8,
+  "target_chains": 8,
+  "multihop_chains": 3,
+  "max_pairs": 60,
+  "seed": 42,
+  "max_cost_usd": 25.0,
+  "price_in_per_mtok": 1.0,
+  "price_out_per_mtok": 3.0,
+  "sweep_modes": [
+   "bm25",
+   "vector",
+   "hybrid",
+   "hybrid+rerank"
+  ],
+  "sweep_top_ks": [
+   3,
+   5,
+   10
+  ],
+  "sweep_sample": 0,
+  "eval_span_cap": 20,
+  "doc_workers": 8,
+  "max_single_chains": 60
+ },
+ "stages": {
+  "profile": "completed",
+  "ingest": "completed",
+  "chunk": "completed",
+  "extract": "completed",
+  "bm25_index": "completed",
+  "vector_index": "completed",
+  "clean": "completed",
+  "fusion": "completed",
+  "graph": "completed",
+  "rerank_warmup": "completed",
+  "sample": "completed",
+  "qagen": "completed",
+  "verify": "completed",
+  "gt_dataset": "completed",
+  "sweep": "completed",
+  "leaderboard": "completed",
+  "select_config": "completed",
+  "final_eval": "completed",
+  "report": "completed"
+ },
+ "failed": {},
+ "metrics": {
+  "docs": 100.0,
+  "total_pages": 1580.0,
+  "units": 33428.0,
+  "docling_failed": 0.0,
+  "chunks": 12748.0,
+  "facts_extracted": 43041.0,
+  "indexed_chunks": 12748.0,
+  "facts_kept": 38032.0,
+  "facts_dropped": 5009.0,
+  "edges": 273.0,
+  "llm_cost_usd": 15.275553,
+  "chains_single": 5976.0,
+  "chains_single_available": 38032.0,
+  "chains_multihop": 197.0,
+  "pairs_generated": 2330.0,
+  "pairs_verified": 2330.0,
+  "pairs_route_live": 2330.0,
+  "pairs_tune": 1621.0,
+  "pairs_holdout": 709.0,
+  "pairs_kept": 2330.0,
+  "configs_evaluated": 12.0,
+  "sweep_pairs": 1621.0,
+  "best_f1": 0.6336,
+  "best_f1_rw": 0.9438,
+  "winner_top_k": 3.0,
+  "final_recall": 0.9591,
+  "final_precision": 0.4598,
+  "final_precision_rw": 0.9315,
+  "final_f1": 0.6216,
+  "final_f1_rw": 0.9451,
+  "final_evidence_recall": 0.9309,
+  "final_evidence_hit_rate": 0.9238
+ },
+ "profile_stages": {
+  "profile": {
+   "status": "completed",
+   "wall_s": 234.836
+  },
+  "ingest": {
+   "status": "completed",
+   "wall_s": 55.645
+  },
+  "chunk": {
+   "status": "completed",
+   "wall_s": 76.016
+  },
+  "extract": {
+   "status": "completed",
+   "wall_s": 769.34,
+   "nli_requests": 1968.0,
+   "llm_calls": 2379
+  },
+  "bm25_index": {
+   "status": "completed",
+   "wall_s": 1.625
+  },
+  "vector_index": {
+   "status": "completed",
+   "wall_s": 29.221
+  },
+  "clean": {
+   "status": "completed",
+   "wall_s": 5.216
+  },
+  "fusion": {
+   "status": "completed",
+   "wall_s": 1.215
+  },
+  "graph": {
+   "status": "completed",
+   "wall_s": 1451.826,
+   "nli_requests": 13407.0,
+   "llm_calls": 2732
+  },
+  "rerank_warmup": {
+   "status": "completed",
+   "wall_s": 0.069
+  },
+  "sample": {
+   "status": "completed",
+   "wall_s": 2.588
+  },
+  "qagen": {
+   "status": "completed",
+   "wall_s": 1215.417,
+   "nli_requests": 2706.0,
+   "llm_calls": 12885
+  },
+  "verify": {
+   "status": "completed",
+   "wall_s": 1.635
+  },
+  "gt_dataset": {
+   "status": "completed",
+   "wall_s": 2.296
+  },
+  "sweep": {
+   "status": "completed",
+   "wall_s": 723.069
+  },
+  "leaderboard": {
+   "status": "completed",
+   "wall_s": 1.728
+  },
+  "select_config": {
+   "status": "completed",
+   "wall_s": 2.355
+  },
+  "final_eval": {
+   "status": "completed",
+   "wall_s": 88.543,
+   "nli_requests": 123.0
+  },
+  "report": {
+   "status": "completed",
+   "wall_s": 1.243
+  }
+ },
+ "profile_totals": {
+  "wall_s": 4663.883,
+  "nli_cache_hits": 8021.0,
+  "nli_model_pairs": 10161.0,
+  "nli_model_sec": 1014.01,
+  "nli_requests": 18204.0,
+  "llm_calls": 17996.0,
+  "llm_calls.gt": 8889.0,
+  "llm_sec": 21860.594,
+  "llm_tokens_in_est": 12950625.0,
+  "llm_tokens_out_est": 774976.0,
+  "edge_accepted": 131.0,
+  "edge_cache_hits": 2763.0,
+  "edge_llm_calls": 2732.0,
+  "edge_rejected": 2601.0,
+  "llm_calls.answer": 9107.0
+ },
+ "per_page": {
+  "llm_calls": 11.39,
+  "wall_s": 2.96
+ },
+ "per_doc": {
+  "2401.05851v4": {
+   "pages": 17,
+   "backend": "legacy",
+   "facts": 676,
+   "pairs": 14
+  },
+  "2401.06987v2": {
+   "pages": 29,
+   "backend": "legacy",
+   "facts": 175,
+   "pairs": 21
+  },
+  "2401.14085v2": {
+   "pages": 13,
+   "backend": "legacy",
+   "facts": 468,
+   "pairs": 22
+  },
+  "2401.16412v4": {
+   "pages": 11,
+   "backend": "legacy",
+   "facts": 396,
+   "pairs": 29
+  },
+  "2402.04840v3": {
+   "pages": 16,
+   "backend": "legacy",
+   "facts": 494,
+   "pairs": 17
+  },
+  "2402.09444v3": {
+   "pages": 15,
+   "backend": "docling_table",
+   "facts": 493,
+   "pairs": 30
+  },
+  "2403.03367v4": {
+   "pages": 17,
+   "backend": "legacy",
+   "facts": 265,
+   "pairs": 20
+  },
+  "2403.04635v2": {
+   "pages": 22,
+   "backend": "docling_table",
+   "facts": 943,
+   "pairs": 22
+  },
+  "2403.04768v3": {
+   "pages": 5,
+   "backend": "legacy",
+   "facts": 36,
+   "pairs": 9
+  },
+  "2403.06613v3": {
+   "pages": 28,
+   "backend": "legacy",
+   "facts": 747,
+   "pairs": 22
+  },
+  "2403.12117v2": {
+   "pages": 25,
+   "backend": "legacy",
+   "facts": 438,
+   "pairs": 25
+  },
+  "2403.15628v3": {
+   "pages": 18,
+   "backend": "legacy",
+   "facts": 352,
+   "pairs": 15
+  },
+  "2404.11929v3": {
+   "pages": 12,
+   "backend": "docling_table",
+   "facts": 384,
+   "pairs": 36
+  },
+  "2405.04912v2": {
+   "pages": 23,
+   "backend": "legacy",
+   "facts": 487,
+   "pairs": 27
+  },
+  "2405.05734v3": {
+   "pages": 15,
+   "backend": "legacy",
+   "facts": 498,
+   "pairs": 23
+  },
+  "2405.05998v3": {
+   "pages": 17,
+   "backend": "legacy",
+   "facts": 713,
+   "pairs": 19
+  },
+  "2405.19225v4": {
+   "pages": 19,
+   "backend": "legacy",
+   "facts": 564,
+   "pairs": 15
+  },
+  "2405.20769v2": {
+   "pages": 18,
+   "backend": "legacy",
+   "facts": 492,
+   "pairs": 22
+  },
+  "2406.04928v3": {
+   "pages": 10,
+   "backend": "legacy",
+   "facts": 365,
+   "pairs": 23
+  },
+  "2406.04945v2": {
+   "pages": 13,
+   "backend": "legacy",
+   "facts": 203,
+   "pairs": 29
+  },
+  "2406.07726v3": {
+   "pages": 24,
+   "backend": "legacy",
+   "facts": 404,
+   "pairs": 15
+  },
+  "2406.10066v3": {
+   "pages": 20,
+   "backend": "legacy",
+   "facts": 471,
+   "pairs": 33
+  },
+  "2406.10704v4": {
+   "pages": 20,
+   "backend": "docling_table",
+   "facts": 377,
+   "pairs": 26
+  },
+  "2406.11917v2": {
+   "pages": 26,
+   "backend": "legacy",
+   "facts": 561,
+   "pairs": 23
+  },
+  "2406.17374v2": {
+   "pages": 20,
+   "backend": "legacy",
+   "facts": 462,
+   "pairs": 20
+  },
+  "2406.18046v2": {
+   "pages": 20,
+   "backend": "legacy",
+   "facts": 201,
+   "pairs": 15
+  },
+  "2407.02511v2": {
+   "pages": 15,
+   "backend": "legacy",
+   "facts": 453,
+   "pairs": 25
+  },
+  "2407.06295v3": {
+   "pages": 29,
+   "backend": "docling_table",
+   "facts": 609,
+   "pairs": 26
+  },
+  "2407.07009v2": {
+   "pages": 16,
+   "backend": "legacy",
+   "facts": 494,
+   "pairs": 16
+  },
+  "2407.13314v3": {
+   "pages": 27,
+   "backend": "legacy",
+   "facts": 685,
+   "pairs": 25
+  },
+  "2407.14651v3": {
+   "pages": 15,
+   "backend": "legacy",
+   "facts": 577,
+   "pairs": 23
+  },
+  "2407.16566v5": {
+   "pages": 12,
+   "backend": "legacy",
+   "facts": 441,
+   "pairs": 23
+  },
+  "2408.02322v2": {
+   "pages": 11,
+   "backend": "legacy",
+   "facts": 344,
+   "pairs": 13
+  },
+  "2408.09344v2": {
+   "pages": 12,
+   "backend": "legacy",
+   "facts": 270,
+   "pairs": 26
+  },
+  "2408.11915v2": {
+   "pages": 12,
+   "backend": "legacy",
+   "facts": 463,
+   "pairs": 34
+  },
+  "2408.13200v3": {
+   "pages": 14,
+   "backend": "legacy",
+   "facts": 133,
+   "pairs": 26
+  },
+  "2408.13702v3": {
+   "pages": 17,
+   "backend": "legacy",
+   "facts": 315,
+   "pairs": 25
+  },
+  "2409.02275v2": {
+   "pages": 19,
+   "backend": "docling_table",
+   "facts": 417,
+   "pairs": 36
+  },
+  "2409.02603v3": {
+   "pages": 18,
+   "backend": "legacy",
+   "facts": 470,
+   "pairs": 19
+  },
+  "2409.04059v3": {
+   "pages": 15,
+   "backend": "legacy",
+   "facts": 382,
+   "pairs": 28
+  },
+  "2409.04439v3": {
+   "pages": 16,
+   "backend": "legacy",
+   "facts": 325,
+   "pairs": 25
+  },
+  "2409.08699v2": {
+   "pages": 5,
+   "backend": "legacy",
+   "facts": 213,
+   "pairs": 27
+  },
+  "2409.10496v5": {
+   "pages": 5,
+   "backend": "legacy",
+   "facts": 221,
+   "pairs": 23
+  },
+  "2409.12237v2": {
+   "pages": 14,
+   "backend": "legacy",
+   "facts": 442,
+   "pairs": 26
+  },
+  "2409.14441v5": {
+   "pages": 15,
+   "backend": "legacy",
+   "facts": 356,
+   "pairs": 31
+  },
+  "2409.14494v3": {
+   "pages": 5,
+   "backend": "legacy",
+   "facts": 227,
+   "pairs": 21
+  },
+  "2409.14616v2": {
+   "pages": 8,
+   "backend": "legacy",
+   "facts": 304,
+   "pairs": 26
+  },
+  "2409.15009v2": {
+   "pages": 10,
+   "backend": "legacy",
+   "facts": 565,
+   "pairs": 17
+  },
+  "2409.16681v2": {
+   "pages": 5,
+   "backend": "docling_table",
+   "facts": 135,
+   "pairs": 41
+  },
+  "2409.18681v6": {
+   "pages": 18,
+   "backend": "legacy",
+   "facts": 560,
+   "pairs": 19
+  },
+  "2410.03344v2": {
+   "pages": 14,
+   "backend": "legacy",
+   "facts": 461,
+   "pairs": 23
+  },
+  "2410.03667v5": {
+   "pages": 24,
+   "backend": "legacy",
+   "facts": 402,
+   "pairs": 25
+  },
+  "2410.03816v2": {
+   "pages": 6,
+   "backend": "legacy",
+   "facts": 138,
+   "pairs": 30
+  },
+  "2410.05184v2": {
+   "pages": 19,
+   "backend": "legacy",
+   "facts": 457,
+   "pairs": 22
+  },
+  "2410.09555v2": {
+   "pages": 19,
+   "backend": "legacy",
+   "facts": 213,
+   "pairs": 20
+  },
+  "2410.11074v3": {
+   "pages": 24,
+   "backend": "legacy",
+   "facts": 458,
+   "pairs": 16
+  },
+  "2410.11774v2": {
+   "pages": 16,
+   "backend": "legacy",
+   "facts": 694,
+   "pairs": 22
+  },
+  "2410.14669v3": {
+   "pages": 24,
+   "backend": "legacy",
+   "facts": 693,
+   "pairs": 17
+  },
+  "2410.17011v3": {
+   "pages": 16,
+   "backend": "legacy",
+   "facts": 300,
+   "pairs": 32
+  },
+  "2410.18929v2": {
+   "pages": 26,
+   "backend": "legacy",
+   "facts": 531,
+   "pairs": 18
+  },
+  "2410.19654v2": {
+   "pages": 18,
+   "backend": "legacy",
+   "facts": 342,
+   "pairs": 10
+  },
+  "2410.20812v3": {
+   "pages": 5,
+   "backend": "docling_table",
+   "facts": 127,
+   "pairs": 37
+  },
+  "2410.22706v2": {
+   "pages": 27,
+   "backend": "legacy",
+   "facts": 375,
+   "pairs": 24
+  },
+  "2410.22824v2": {
+   "pages": 11,
+   "backend": "legacy",
+   "facts": 418,
+   "pairs": 31
+  },
+  "2410.23417v3": {
+   "pages": 17,
+   "backend": "legacy",
+   "facts": 338,
+   "pairs": 20
+  },
+  "2411.00296v4": {
+   "pages": 11,
+   "backend": "docling_table",
+   "facts": 101,
+   "pairs": 15
+  },
+  "2411.02558v1": {
+   "pages": 9,
+   "backend": "docling_table",
+   "facts": 256,
+   "pairs": 32
+  },
+  "2411.02770v3": {
+   "pages": 19,
+   "backend": "legacy",
+   "facts": 314,
+   "pairs": 28
+  },
+  "2411.02951v2": {
+   "pages": 6,
+   "backend": "legacy",
+   "facts": 221,
+   "pairs": 28
+  },
+  "2411.04433v3": {
+   "pages": 8,
+   "backend": "legacy",
+   "facts": 283,
+   "pairs": 20
+  },
+  "2411.07751v2": {
+   "pages": 12,
+   "backend": "legacy",
+   "facts": 425,
+   "pairs": 29
+  },
+  "2411.09666v2": {
+   "pages": 6,
+   "backend": "docling_table",
+   "facts": 158,
+   "pairs": 28
+  },
+  "2411.09721v2": {
+   "pages": 30,
+   "backend": "legacy",
+   "facts": 610,
+   "pairs": 25
+  },
+  "2411.11853v3": {
+   "pages": 22,
+   "backend": "legacy",
+   "facts": 536,
+   "pairs": 14
+  },
+  "2411.12110v2": {
+   "pages": 8,
+   "backend": "legacy",
+   "facts": 118,
+   "pairs": 14
+  },
+  "2411.12363v3": {
+   "pages": 13,
+   "backend": "legacy",
+   "facts": 602,
+   "pairs": 21
+  },
+  "2411.12375v3": {
+   "pages": 9,
+   "backend": "legacy",
+   "facts": 235,
+   "pairs": 22
+  },
+  "2411.13384v2": {
+   "pages": 29,
+   "backend": "legacy",
+   "facts": 391,
+   "pairs": 22
+  },
+  "2411.13673v2": {
+   "pages": 19,
+   "backend": "docling_table",
+   "facts": 475,
+   "pairs": 31
+  },
+  "2411.13783v2": {
+   "pages": 29,
+   "backend": "legacy",
+   "facts": 310,
+   "pairs": 29
+  },
+  "2411.16277v1": {
+   "pages": 10,
+   "backend": "legacy",
+   "facts": 339,
+   "pairs": 26
+  },
+  "2411.18481v2": {
+   "pages": 16,
+   "backend": "legacy",
+   "facts": 198,
+   "pairs": 23
+  },
+  "2411.18627v2": {
+   "pages": 18,
+   "backend": "legacy",
+   "facts": 352,
+   "pairs": 20
+  },
+  "2412.00267v2": {
+   "pages": 21,
+   "backend": "legacy",
+   "facts": 736,
+   "pairs": 27
+  },
+  "2412.01100v2": {
+   "pages": 5,
+   "backend": "docling_table",
+   "facts": 147,
+   "pairs": 40
+  },
+  "2412.03633v3": {
+   "pages": 10,
+   "backend": "legacy",
+   "facts": 362,
+   "pairs": 22
+  },
+  "2412.06611v2": {
+   "pages": 12,
+   "backend": "legacy",
+   "facts": 288,
+   "pairs": 33
+  },
+  "2412.08070v2": {
+   "pages": 17,
+   "backend": "legacy",
+   "facts": 256,
+   "pairs": 14
+  },
+  "2412.08927v2": {
+   "pages": 28,
+   "backend": "legacy",
+   "facts": 288,
+   "pairs": 25
+  },
+  "2412.09374v3": {
+   "pages": 9,
+   "backend": "legacy",
+   "facts": 327,
+   "pairs": 38
+  },
+  "2412.11130v5": {
+   "pages": 18,
+   "backend": "legacy",
+   "facts": 304,
+   "pairs": 9
+  },
+  "2412.12495v1": {
+   "pages": 8,
+   "backend": "legacy",
+   "facts": 150,
+   "pairs": 18
+  },
+  "2412.13892v2": {
+   "pages": 5,
+   "backend": "legacy",
+   "facts": 205,
+   "pairs": 20
+  },
+  "2412.14624v2": {
+   "pages": 14,
+   "backend": "legacy",
+   "facts": 342,
+   "pairs": 18
+  },
+  "2412.16865v4": {
+   "pages": 14,
+   "backend": "legacy",
+   "facts": 109,
+   "pairs": 13
+  },
+  "2412.18180v3": {
+   "pages": 29,
+   "backend": "legacy",
+   "facts": 637,
+   "pairs": 22
+  },
+  "2412.18252v2": {
+   "pages": 18,
+   "backend": "legacy",
+   "facts": 261,
+   "pairs": 27
+  },
+  "2412.18501v3": {
+   "pages": 5,
+   "backend": "legacy",
+   "facts": 196,
+   "pairs": 21
+  },
+  "2501.00398v2": {
+   "pages": 5,
+   "backend": "legacy",
+   "facts": 184,
+   "pairs": 19
+  },
+  "2501.06204v1": {
+   "pages": 16,
+   "backend": "legacy",
+   "facts": 303,
+   "pairs": 17
+  }
+ }
+}

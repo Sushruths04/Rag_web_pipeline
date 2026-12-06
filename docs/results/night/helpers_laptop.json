@@ -1,0 +1,94 @@
+{
+ "info": {
+  "host": "laptop-ThinkPad-P1-Gen-5",
+  "torch": "2.11.0+cu130",
+  "cuda": "13.0",
+  "gpu": "NVIDIA RTX A2000 8GB Laptop GPU",
+  "cpu_threads": 14,
+  "n_texts": 2000,
+  "batch": 64
+ },
+ "models": [
+  {
+   "model": "sentence-transformers/all-MiniLM-L6-v2",
+   "device": "cuda",
+   "items": 2000,
+   "seconds": 5.436,
+   "items_per_s": 367.9,
+   "load_s": 0.2,
+   "peak_gpu_mb": 389,
+   "key": "embed_minilm"
+  },
+  {
+   "model": "BAAI/bge-base-en-v1.5",
+   "device": "cuda",
+   "items": 2000,
+   "seconds": 76.825,
+   "items_per_s": 26.0,
+   "load_s": 0.1,
+   "peak_gpu_mb": 1684,
+   "key": "embed_bge_base"
+  },
+  {
+   "model": "cross-encoder/nli-deberta-v3-base",
+   "device": "cuda",
+   "items": 2000,
+   "seconds": 137.854,
+   "items_per_s": 14.5,
+   "load_s": 0.6,
+   "peak_gpu_mb": 6324,
+   "key": "nli_deberta"
+  },
+  {
+   "model": "cross-encoder/ms-marco-MiniLM-L-6-v2",
+   "device": "cuda",
+   "items": 2000,
+   "seconds": 13.512,
+   "items_per_s": 148.0,
+   "load_s": 0.1,
+   "peak_gpu_mb": 6324,
+   "key": "rerank_minilm"
+  },
+  {
+   "model": "sentence-transformers/all-MiniLM-L6-v2",
+   "device": "cpu",
+   "items": 400,
+   "seconds": 8.059,
+   "items_per_s": 49.6,
+   "load_s": 0.1,
+   "peak_gpu_mb": null,
+   "key": "embed_minilm"
+  },
+  {
+   "model": "BAAI/bge-base-en-v1.5",
+   "device": "cpu",
+   "items": 400,
+   "seconds": 102.8,
+   "items_per_s": 3.9,
+   "load_s": 0.2,
+   "peak_gpu_mb": null,
+   "key": "embed_bge_base"
+  },
+  {
+   "model": "cross-encoder/nli-deberta-v3-base",
+   "device": "cpu",
+   "items": 400,
+   "seconds": 203.992,
+   "items_per_s": 2.0,
+   "load_s": 0.5,
+   "peak_gpu_mb": null,
+   "key": "nli_deberta"
+  },
+  {
+   "model": "cross-encoder/ms-marco-MiniLM-L-6-v2",
+   "device": "cpu",
+   "items": 400,
+   "seconds": 19.75,
+   "items_per_s": 20.3,
+   "load_s": 0.1,
+   "peak_gpu_mb": null,
+   "key": "rerank_minilm"
+  }
+ ],
+ "docling": {}
+}

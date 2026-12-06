@@ -1,0 +1,22 @@
+{
+ "run_dir": "docs/results/raw/night/s50/runs/27ad2532a723",
+ "n": 363,
+ "winner": "hybrid+rerank@3",
+ "lexical_recall": 0.9725,
+ "evidence_recall_v1": 0.6391,
+ "evidence_v2": {
+  "n": 363,
+  "evidence_recall": 0.940771349862259,
+  "evidence_hit_rate": 0.9366391184573003,
+  "lexical_minus_evidence_recall": 0.03168044077134986,
+  "numeric_blocked": 25,
+  "verbatim_units": 354,
+  "nli_calls": 36,
+  "metric_version": "v2"
+ },
+ "by_hop_v2": {
+  "single": 0.9448,
+  "multi": 0.8684
+ },
+ "still_lexical_only": 11
+}
