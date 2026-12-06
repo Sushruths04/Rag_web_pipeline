@@ -477,7 +477,9 @@ def qagen_stage(ctx: StageContext) -> None:
     budget = mem.get("budget") or CostBudget(float(ctx.config.get("max_cost_usd", 5.0)))
     llm = _traced_llm(ctx, "gt", budget)
     answer_llm = _traced_llm(ctx, "answer", budget)
-    score_necessity = bool(ctx.config.get("score_necessity", False))
+    # Live multi-hop pairs get the leave-one-out necessity check that every
+    # imported pair passed (review F2). Local NLI, no API cost.
+    score_necessity = bool(ctx.config.get("score_necessity", True))
 
     pairs_by_doc: dict[str, list] = {}
     obs_by_doc: dict[str, dict] = {}
@@ -499,6 +501,8 @@ def qagen_stage(ctx: StageContext) -> None:
         ctx.progress(i, len(docs), doc_id)
     state["pairs"] = pairs_by_doc
     state["qgen_obs"] = obs_by_doc
+    state["generator"] = {"gt_model": llm.model, "answer_model": answer_llm.model,
+                          "score_necessity": score_necessity}
     _save_state(ctx, state)
     ctx.metric("pairs_generated", total)
     ctx.metric("llm_cost_usd", round(budget.spent, 6))
@@ -538,6 +542,9 @@ def gt_dataset_stage(ctx: StageContext) -> None:
             # prefix test matched empty doc names to everything and attached
             # labels to the wrong edition (review F5).
             from app.doc_identity import match_gt_doc
+            from app.gt_provenance import file_sha256, stamp_imported
+
+            src_sha = file_sha256(src)
 
             doc_map = ctx.config.get("doc_map") or {}
             pairs, unmatched = [], {}
@@ -547,7 +554,7 @@ def gt_dataset_stage(ctx: StageContext) -> None:
                 if target is None:
                     unmatched[pdoc or "<empty>"] = unmatched.get(pdoc or "<empty>", 0) + 1
                     continue
-                pairs.append({**p, "doc_id": target})
+                pairs.append(stamp_imported({**p, "doc_id": target}, src.name, src_sha))
             sp.output = {
                 "pairs_total": len(all_pairs),
                 "pairs_matching_corpus": len(pairs),
@@ -565,8 +572,16 @@ def gt_dataset_stage(ctx: StageContext) -> None:
                 f"GT covers: {gt_docs}"
             )
     else:
+        from app.gt_provenance import live_pair_to_gt
+        from rag_gt.validation.nli_check import GT_CONSISTENCY_THRESHOLD
+
         pairs_by_doc = _require(state, "pairs", "qagen")
-        pairs = [p for doc_pairs in pairs_by_doc.values() for p in doc_pairs]
+        generator = state.get("generator") or {}
+        pairs = [
+            live_pair_to_gt(p, doc_id, i, generator, GT_CONSISTENCY_THRESHOLD)
+            for doc_id, doc_pairs in pairs_by_doc.items()
+            for i, p in enumerate(doc_pairs, 1)
+        ]
 
     # Frozen tune/holdout split (review F3): the sweep tunes on "tune", the
     # final eval reports "holdout" only.
@@ -581,6 +596,11 @@ def gt_dataset_stage(ctx: StageContext) -> None:
         ctx.log("warning", f"no holdout split ({split_info['reason']}): the final "
                 "score is measured on the tuning questions and is optimistic")
     state["split"] = split_info
+    from app.gt_provenance import route_summary
+
+    state["gt_routes"] = route_summary(pairs)
+    for route, n in state["gt_routes"]["by_route"].items():
+        ctx.metric(f"pairs_route_{route}", n)
     ctx.metric("pairs_tune", split_info["n_tune"])
     ctx.metric("pairs_holdout", split_info["n_holdout"])
 
