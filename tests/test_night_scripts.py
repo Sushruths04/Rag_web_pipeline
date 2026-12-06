@@ -77,3 +77,29 @@ def test_section_text_failed_fetch_is_skipped_not_fatal(tmp_path, monkeypatch):
     # the failure is cached: no second network attempt
     monkeypatch.setattr(ev, "_fetch_json", lambda *a, **k: pytest.fail("refetched"))
     assert ev.section_text(tmp_path, "missing", 0) == ""
+
+
+# --- exact-section scoring (reviewer finding: vocabulary containment credits wrong sections) ---
+
+def test_assign_section_needs_shared_phrases_not_shared_vocabulary():
+    ev = _load("external_eval")
+    secs = ["the model is trained on the dataset and the loss is reported for each epoch",
+            "we report the dataset size and the model loss in the table for the epoch"]
+    sh = [ev.shingles(ev.toks(t)) for t in secs]
+    # same words as section 0, but no 5-word phrase in common with it
+    other = "the dataset loss the model is reported epoch trained each"
+    assert ev.assign_section(other, sh)[0] is None
+    assert ev.assign_section("the model is trained on the dataset and the loss", sh) == (0, 1.0)
+    assert ev.assign_section("report the dataset size and the model loss", sh)[0] == 1
+
+
+def test_assign_section_handles_empty_inputs():
+    ev = _load("external_eval")
+    assert ev.assign_section("", [set()]) == (None, 0.0)
+    assert ev.assign_section("one two three four five six", []) == (None, 0.0)
+
+
+def test_tau_b_matches_tau_without_ties_and_handles_constant():
+    ev = _load("external_eval")
+    assert ev.tau_b([1, 2, 3, 4], [1, 3, 2, 4]) == pytest.approx(ev.kendall_tau([1, 2, 3, 4], [1, 3, 2, 4]))
+    assert ev.tau_b([1, 1, 1], [1, 2, 3]) == 0.0
