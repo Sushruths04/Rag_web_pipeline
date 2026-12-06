@@ -139,6 +139,14 @@ def pick_winner(rows: list[dict]) -> dict:
 # it is free, and is labelled "lexical overlap" wherever it is shown.
 
 EVIDENCE_NLI_THRESHOLD = 0.5
+# v2 (night run 2026-12-06): verbatim support + 1..3-sentence NLI windows.
+# On arXiv papers v1 rejected 120/363 held-out pairs whose gold fact sat word
+# for word in the retrieved chunk: a caption or trailing sentence in the
+# premise drove DeBERTa-NLI from 0.95 to 0.006.
+EVIDENCE_METRIC_VERSION = "v2"
+VERBATIM_MIN_COVERAGE = 0.9
+VERBATIM_MIN_BLOCK = 4
+_NEGATIONS = frozenset({"not", "no", "never", "without", "cannot", "neither", "nor", "none"})
 _NUM_RE = re.compile(r"\d+(?:[.,]\d+)?")
 _SENT_RE = re.compile(r"(?<=[.!?;:])\s+|\n+")
 
@@ -171,6 +179,37 @@ def best_window(unit_text: str, chunk_text: str, max_sents: int = 3) -> str:
     return best
 
 
+def verbatim_support(unit_text: str, chunk_text: str,
+                     min_coverage: float = VERBATIM_MIN_COVERAGE,
+                     min_block: int = VERBATIM_MIN_BLOCK) -> bool:
+    """The unit is copied into the chunk: >= min_coverage of its tokens lie in
+    contiguous runs of >= min_block tokens, and the copied region adds no
+    negation the unit does not have ("the load is NOT 98 N")."""
+    from difflib import SequenceMatcher
+
+    u = tokenize(unit_text)
+    c = tokenize(chunk_text)
+    if len(u) < min_block or not c:
+        return False
+    blocks = [b for b in SequenceMatcher(None, u, c, autojunk=False).get_matching_blocks()
+              if b.size >= min_block]
+    if not blocks or sum(b.size for b in blocks) / len(u) < min_coverage:
+        return False
+    lo, hi = blocks[0].b, blocks[-1].b + blocks[-1].size
+    return not ((set(c[lo:hi]) & _NEGATIONS) - set(u))
+
+
+def windows(unit_text: str, chunk_text: str, sizes=(1, 2, 3)) -> list[str]:
+    """Best window for each size (deduplicated): a small window keeps
+    unrelated captions out of the NLI premise, a larger one keeps context."""
+    out: list[str] = []
+    for n in sizes:
+        w = best_window(unit_text, chunk_text, max_sents=n)
+        if w not in out:
+            out.append(w)
+    return out
+
+
 def score_pair_evidence(
     pair: dict,
     retrieved_texts: list[str],
@@ -181,6 +220,8 @@ def score_pair_evidence(
     units = _gold_units(pair)
     jobs: list[tuple[int, str, str]] = []  # (unit idx, premise, hypothesis)
     numeric_blocked = 0
+    best = [0.0] * len(units)
+    verbatim = 0
     for ui, u in enumerate(units):
         for c in retrieved_texts:
             if not unit_hit(u, [c]):
@@ -188,9 +229,14 @@ def score_pair_evidence(
             if not numbers_consistent(u, c):
                 numeric_blocked += 1
                 continue
-            jobs.append((ui, best_window(u, c), u))
+            if verbatim_support(u, c):
+                best[ui] = 1.0
+                verbatim += 1
+                break
+            for w in windows(u, c):
+                jobs.append((ui, w, u))
+    jobs = [j for j in jobs if best[j[0]] < 1.0]
     scores = nli_batch_fn([(p, h) for _, p, h in jobs]) if jobs else []
-    best = [0.0] * len(units)
     for (ui, _, _), s in zip(jobs, scores):
         best[ui] = max(best[ui], float(s))
     supported = [b >= threshold for b in best]
@@ -199,6 +245,7 @@ def score_pair_evidence(
         "evidence_hit": bool(units) and all(supported),
         "evidence_unit_scores": [round(b, 3) for b in best],
         "numeric_blocked": numeric_blocked,
+        "verbatim_units": verbatim,
         "nli_calls": len(jobs),
     }
 
@@ -212,5 +259,7 @@ def aggregate_evidence(rows: list[dict]) -> dict:
         # how much of the lexical credit the evidence check withdrew
         "lexical_minus_evidence_recall": _mean([r["recall"] - r["evidence_recall"] for r in ev]),
         "numeric_blocked": sum(r.get("numeric_blocked", 0) for r in ev),
+        "verbatim_units": sum(r.get("verbatim_units", 0) for r in ev),
         "nli_calls": sum(r.get("nli_calls", 0) for r in ev),
+        "metric_version": EVIDENCE_METRIC_VERSION,
     }
