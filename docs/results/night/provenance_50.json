@@ -1,0 +1,40 @@
+{
+ "winner": {
+  "config": "hybrid+rerank@3",
+  "chunking": "profiler",
+  "retrieval": "hybrid+rerank",
+  "top_k": 3,
+  "recall": 0.9599,
+  "precision": 0.463,
+  "precision_rw": 0.9233,
+  "f1": 0.6247,
+  "f1_rw": 0.9413,
+  "hit_rate": 0.9535,
+  "n": 861,
+  "winner": true
+ },
+ "split": {
+  "mode": "holdout",
+  "n_tune": 861,
+  "n_holdout": 363,
+  "n_groups": 1202,
+  "holdout_frac": 0.3,
+  "salt": "graft-holdout-v1"
+ },
+ "n": 363,
+ "all_source_chunks_retrieved": 339,
+ "rate": 0.9339,
+ "no_chunk_id": 0,
+ "by_hop": {
+  "single": {
+   "n": 344,
+   "ok": 324,
+   "rate": 0.9419
+  },
+  "multi": {
+   "n": 19,
+   "ok": 15,
+   "rate": 0.7895
+  }
+ }
+}
