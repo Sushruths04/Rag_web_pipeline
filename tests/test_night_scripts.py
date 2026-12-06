@@ -63,3 +63,17 @@ def test_scale_run_refuses_non_rwth_endpoints(monkeypatch, url, ok):
     else:
         with pytest.raises(SystemExit):
             sr._require_rwth()
+
+
+def test_section_text_failed_fetch_is_skipped_not_fatal(tmp_path, monkeypatch):
+    ev = _load("external_eval")
+
+    def boom(url, timeout=60.0):
+        raise TimeoutError("connect hung")
+
+    monkeypatch.setattr(ev, "_fetch_json", boom)
+    monkeypatch.setattr(ev.time, "sleep", lambda s: None)
+    assert ev.section_text(tmp_path, "missing", 0) == ""
+    # the failure is cached: no second network attempt
+    monkeypatch.setattr(ev, "_fetch_json", lambda *a, **k: pytest.fail("refetched"))
+    assert ev.section_text(tmp_path, "missing", 0) == ""
