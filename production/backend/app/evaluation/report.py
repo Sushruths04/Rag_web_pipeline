@@ -35,6 +35,23 @@ details { margin:4px 0; } summary { cursor:pointer; }
 """
 
 
+def _split_note(eval_results: dict) -> str:
+    split = eval_results.get("split") or {}
+    if split.get("mode") == "holdout":
+        return (
+            f'<div class="note">The leaderboard and the winner were chosen on '
+            f'<b>{split["n_tune"]} tuning pairs</b>. The headline numbers above are '
+            f'measured on <b>{split["n_holdout"]} held-out pairs</b> the selection never '
+            f'saw (pairs sharing a gold fact are kept on one side). Winner F1 on the '
+            f'tuning pairs: {eval_results.get("tune_f1_rw")}.</div>'
+        )
+    return (
+        '<div class="note"><b>No holdout:</b> the headline numbers are measured on the '
+        'same pairs the winner was selected on, so they are optimistic '
+        f'({_esc(split.get("reason", "split not available"))}).</div>'
+    )
+
+
 def build_report(
     *,
     run_id: str,
@@ -52,7 +69,7 @@ def build_report(
     cards = "".join(
         f'<div class="card"><div class="v">{_esc(v)}</div><div class="l">{_esc(l)}</div></div>'
         for l, v in [
-            ("pairs evaluated", agg["n"]),
+            ("pairs evaluated", f'{agg["n"]} ({eval_results.get("evaluated_on", "all")})'),
             ("recall", f"{agg['recall']:.3f}"),
             ("precision (rank-weighted)", f"{agg.get('precision_rw', agg['precision']):.3f}"),
             ("F1 (rank-weighted)", f"{agg.get('f1_rw', agg['f1']):.3f}"),
@@ -107,6 +124,7 @@ def build_report(
 <div class="sub">run <b>{_esc(run_id)}</b> · corpus: {_esc(', '.join(docs))} · {ts}</div>
 <div class="cards">{cards}</div>
 
+{_split_note(eval_results)}
 <h2>Method</h2>
 <div class="note">Every number on this page is computed <b>without an LLM judge</b>:
 a ground-truth evidence unit counts as retrieved when at least 60% of its tokens

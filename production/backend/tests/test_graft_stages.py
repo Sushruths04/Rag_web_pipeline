@@ -256,12 +256,19 @@ def test_full_graft_import_mode_end_to_end(mgr: RunManager):
     assert len(winners) == 1
     assert all(0.0 <= r["recall"] <= 1.0 for r in lb["rows"])
 
-    # final eval ran at the winner config over ALL pairs with real numbers
+    # frozen split (review F3): sweep tunes on "tune", final eval scores only "holdout"
+    assert {p["split"] for p in pairs} == {"tune", "holdout"}
+    tune_n = sum(p["split"] == "tune" for p in pairs)
+    hold_ids = {p["qa_id"] for p in pairs if p["split"] == "holdout"}
+    assert metrics["pairs_tune"] == tune_n and metrics["pairs_holdout"] == len(hold_ids)
+    assert all(r["n"] <= tune_n for r in lb["rows"])
+
     ev = _json.loads(Path(arts["eval_results.json"]["path"]).read_text(encoding="utf-8"))
     assert ev["winner"]["config"] == winners[0]["config"]
-    assert ev["aggregate"]["n"] == len(lines)
+    assert ev["evaluated_on"] == "holdout"
+    assert ev["aggregate"]["n"] == len(hold_ids)
+    assert {r["qa_id"] for r in ev["rows"]} == hold_ids  # no tuning question scored
     assert ev["aggregate"]["recall"] > 0.3  # sanity: retrieval finds evidence
-    assert len(ev["rows"]) == len(lines)
 
     # retrieval spans with per-candidate verdicts (Opik drill-down)
     rspans = mgr.store.list_spans(run_id, type="retrieval")
@@ -274,7 +281,9 @@ def test_full_graft_import_mode_end_to_end(mgr: RunManager):
     report = Path(arts["report.html"]["path"]).read_text(encoding="utf-8")
     assert "Auto-tune leaderboard" in report
     assert "without an LLM judge" in report
-    assert pairs[0]["question"][:40] in report
+    hold_q = next(p["question"] for p in pairs if p["split"] == "holdout")
+    assert hold_q[:40] in report
+    assert "held-out pairs" in report
 
 
 def test_graft_fails_cleanly_without_uploads(mgr: RunManager):

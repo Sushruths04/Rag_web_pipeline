@@ -568,6 +568,22 @@ def gt_dataset_stage(ctx: StageContext) -> None:
         pairs_by_doc = _require(state, "pairs", "qagen")
         pairs = [p for doc_pairs in pairs_by_doc.values() for p in doc_pairs]
 
+    # Frozen tune/holdout split (review F3): the sweep tunes on "tune", the
+    # final eval reports "holdout" only.
+    from app.evaluation.split import DEFAULT_HOLDOUT_FRAC, DEFAULT_SALT, assign_splits
+
+    pairs, split_info = assign_splits(
+        pairs,
+        holdout_frac=float(ctx.config.get("holdout_frac", DEFAULT_HOLDOUT_FRAC)),
+        salt=str(ctx.config.get("split_salt", DEFAULT_SALT)),
+    )
+    if split_info["mode"] != "holdout":
+        ctx.log("warning", f"no holdout split ({split_info['reason']}): the final "
+                "score is measured on the tuning questions and is optimistic")
+    state["split"] = split_info
+    ctx.metric("pairs_tune", split_info["n_tune"])
+    ctx.metric("pairs_holdout", split_info["n_holdout"])
+
     with open(art, "w", encoding="utf-8") as fh:
         for p in pairs:
             fh.write(json.dumps(p, ensure_ascii=False, default=str) + "\n")
@@ -734,8 +750,10 @@ def sweep_stage(ctx: StageContext) -> None:
     _bootstrap()
     import random
 
+    from app.evaluation.split import tune_pairs
+
     state = _load_state(ctx)
-    pairs = _require(state, "gt_pairs", "gt_dataset")
+    pairs = tune_pairs(_require(state, "gt_pairs", "gt_dataset"))  # never the holdout
     mem = _eval_mem(ctx)
 
     modes = list(ctx.config.get("sweep_modes", ["bm25", "vector", "hybrid", "hybrid+rerank"]))
@@ -814,10 +832,11 @@ def select_config_stage(ctx: StageContext) -> None:
 
 def final_eval_stage(ctx: StageContext) -> None:
     _bootstrap()
-    from app.evaluation.matching import aggregate
+    from app.evaluation.split import holdout_pairs
 
     state = _load_state(ctx)
-    pairs = _require(state, "gt_pairs", "gt_dataset")
+    pairs = holdout_pairs(_require(state, "gt_pairs", "gt_dataset"))
+    split_info = state.get("split") or {"mode": "no_holdout", "reason": "legacy run"}
     winner = _require(state, "winner", "select_config")
     mem = _eval_mem(ctx)
     span_cap = int(ctx.config.get("eval_span_cap", 300))
@@ -827,6 +846,10 @@ def final_eval_stage(ctx: StageContext) -> None:
 
     results = {
         "winner": winner,
+        "evaluated_on": "holdout" if split_info["mode"] == "holdout" else "all (no holdout)",
+        "split": split_info,
+        # winner's score on the questions it was selected on, for the gap
+        "tune_f1_rw": winner.get("f1_rw"),
         "aggregate": agg,
         "rows": [
             {
@@ -851,7 +874,8 @@ def final_eval_stage(ctx: StageContext) -> None:
     ctx.log(
         "info",
         f"final eval at {winner['config']}: recall={agg['recall']:.3f} "
-        f"precision={agg['precision']:.3f} f1={agg['f1']:.3f} over {agg['n']} pairs",
+        f"precision={agg['precision']:.3f} f1={agg['f1']:.3f} over {agg['n']} "
+        f"{results['evaluated_on']} pairs (tune f1_rw={winner.get('f1_rw')})",
     )
 
 
