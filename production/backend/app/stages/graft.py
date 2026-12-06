@@ -119,7 +119,10 @@ def ingest_stage(ctx: StageContext) -> None:
 
     state = _load_state(ctx)
     profiles = _require(state, "profiles", "profile")
-    page_cap = int(ctx.config.get("docling_page_cap", 8))
+    from rag_gt.allpdf.ingest import DEFAULT_DOCLING_PAGE_CAP, TABLES_SKIPPED_NOTE
+
+    # One default for web and engine (review N1); an explicit config still wins.
+    page_cap = int(ctx.config.get("docling_page_cap", DEFAULT_DOCLING_PAGE_CAP))
     ingests: dict[str, Any] = {}
     total_units = 0
     for i, (doc_id, prof) in enumerate(profiles.items(), 1):
@@ -128,7 +131,15 @@ def ingest_stage(ctx: StageContext) -> None:
             ing = ingest_document(prof, docling_page_cap=page_cap)
             ingests[doc_id] = ing
             total_units += ing.n_units
-            sp.output = {"units": ing.n_units, "chars": ing.char_count, "backend": ing.backend_used}
+            tables_skipped = TABLES_SKIPPED_NOTE in ing.notes
+            sp.output = {
+                "units": ing.n_units, "chars": ing.char_count, "backend": ing.backend_used,
+                "pages_covered": ing.pages_covered, "page_count": prof.page_count,
+                "tables_skipped": tables_skipped, "notes": ing.notes,
+            }
+        if tables_skipped:
+            ctx.log("warning", f"{doc_id}: {prof.page_count} pages > docling_page_cap={page_cap}; "
+                    "table structure NOT extracted (legacy text only)")
         ctx.log("info", f"{doc_id}: {ing.n_units} units, {ing.char_count} chars via {ing.backend_used}")
         ctx.progress(i, len(profiles), doc_id)
     state["ingests"] = ingests

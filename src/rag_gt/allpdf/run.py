@@ -20,7 +20,7 @@ import hashlib
 import json
 import time
 from pathlib import Path
-from typing import List, Tuple
+from typing import List, Optional, Tuple
 
 from loguru import logger
 
@@ -44,7 +44,7 @@ def _discover(args) -> List[Tuple[str, str]]:
 
 
 def run_pipeline(
-    docs: List[Tuple[str, str]], out_dir: str, docling_page_cap: int = 60
+    docs: List[Tuple[str, str]], out_dir: str, docling_page_cap: Optional[int] = None
 ) -> dict:
     out = Path(out_dir)
     ckpt = out / "checkpoints"
@@ -163,7 +163,8 @@ def main() -> int:
     ap.add_argument("--input", help="PDF file or directory of PDFs")
     ap.add_argument("--manifest", help="corpus_manifest.json")
     ap.add_argument("--out-dir", default=None)
-    ap.add_argument("--docling-page-cap", type=int, default=60)
+    ap.add_argument("--docling-page-cap", type=int, default=None,
+                    help="Docling page bound (default: GRAFT_DOCLING_PAGE_CAP or 60)")
     args = ap.parse_args()
     if not args.input and not args.manifest:
         raise SystemExit("provide --input or --manifest")
