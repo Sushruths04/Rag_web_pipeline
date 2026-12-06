@@ -58,6 +58,13 @@ def _load_env_file(path: str) -> None:
             os.environ[k.strip()] = v.strip().strip('"').strip("'")
 
 
+def _require_rwth() -> None:
+    """Only the free RWTH endpoint may be used (the Nebius key is paid)."""
+    host = os.getenv("API_BASE_URL", "")
+    if "rwth-aachen.de" not in host:
+        raise SystemExit("refusing to run: API_BASE_URL is not the RWTH endpoint (paid keys are not allowed)")
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--env-file", required=True)
@@ -66,6 +73,7 @@ def main() -> int:
     args = ap.parse_args()
 
     _load_env_file(args.env_file)
+    _require_rwth()
     os.environ.update({
         "RAG_LLM_CHAT_MODEL": MODEL,
         "API_EXTRA_BODY": json.dumps({"chat_template_kwargs": {"enable_thinking": False}}),
