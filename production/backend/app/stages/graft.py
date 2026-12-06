@@ -140,12 +140,13 @@ def ingest_stage(ctx: StageContext) -> None:
 
     state = _load_state(ctx)
     profiles = _require(state, "profiles", "profile")
-    from rag_gt.allpdf.ingest import DEFAULT_DOCLING_PAGE_CAP, TABLES_SKIPPED_NOTE
+    from rag_gt.allpdf.ingest import DEFAULT_DOCLING_PAGE_CAP, DOCLING_FAILED_NOTE, TABLES_SKIPPED_NOTE
 
     # One default for web and engine (review N1); an explicit config still wins.
     page_cap = int(ctx.config.get("docling_page_cap", DEFAULT_DOCLING_PAGE_CAP))
     ingests: dict[str, Any] = {}
     total_units = 0
+    docling_failed: list[str] = []
     for i, (doc_id, prof) in enumerate(profiles.items(), 1):
         ctx.check_cancel()
         with ctx.span("processing", f"ingest_{doc_id}", input={"backend": prof.recommended_backend}) as sp:
@@ -153,6 +154,8 @@ def ingest_stage(ctx: StageContext) -> None:
             ingests[doc_id] = ing
             total_units += ing.n_units
             tables_skipped = TABLES_SKIPPED_NOTE in ing.notes
+            if DOCLING_FAILED_NOTE in ing.notes:
+                docling_failed.append(doc_id)
             sp.output = {
                 "units": ing.n_units, "chars": ing.char_count, "backend": ing.backend_used,
                 "pages_covered": ing.pages_covered, "page_count": prof.page_count,
@@ -164,8 +167,15 @@ def ingest_stage(ctx: StageContext) -> None:
         ctx.log("info", f"{doc_id}: {ing.n_units} units, {ing.char_count} chars via {ing.backend_used}")
         ctx.progress(i, len(profiles), doc_id)
     state["ingests"] = ingests
+    state["docling_failed"] = docling_failed
     _save_state(ctx, state)
     ctx.metric("units", total_units)
+    # A silent fallback loses every table of the paper (night run: missing
+    # model files in offline mode hit 8 of 50 papers without any error).
+    ctx.metric("docling_failed", len(docling_failed))
+    if docling_failed:
+        ctx.log("warning", f"Docling failed for {len(docling_failed)}/{len(profiles)} papers; "
+                f"they were read as plain text without table structure: {', '.join(docling_failed[:10])}")
 
 
 def chunk_stage(ctx: StageContext) -> None:
