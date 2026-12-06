@@ -54,6 +54,20 @@ _trunc_lock = threading.Lock()
 _trunc_stats = {"premise_truncated": 0, "hypothesis_truncated": 0, "total_inputs": 0}
 
 
+# WP2a: per-process NLI work counters (read as before/after diffs per stage).
+NLI_STATS = {"requests": 0, "cache_hits": 0, "model_pairs": 0, "model_sec": 0.0}
+_nli_stats_lock = threading.Lock()
+
+
+def _nli_count(requests: int = 0, cache_hits: int = 0, model_pairs: int = 0,
+               model_sec: float = 0.0) -> None:
+    with _nli_stats_lock:
+        NLI_STATS["requests"] += requests
+        NLI_STATS["cache_hits"] += cache_hits
+        NLI_STATS["model_pairs"] += model_pairs
+        NLI_STATS["model_sec"] += model_sec
+
+
 def truncation_stats() -> dict:
     """Return a copy of the running NLI-input truncation counters (BUG-J)."""
     with _trunc_lock:
@@ -159,12 +173,15 @@ def nli_entailment(premise: str, hypothesis: str) -> float:
     conn = _get_conn()
     cached = _get_cached(conn, key)
     if cached is not None:
+        _nli_count(requests=1, cache_hits=1)
         return cached
     model = MM.get_nli()
     ent_idx = _entailment_index()
     truncated = _truncate(premise, hypothesis)
+    t0 = time.perf_counter()
     with _model_lock:
         score = model.predict([truncated], apply_softmax=True)[0]
+    _nli_count(requests=1, model_pairs=1, model_sec=time.perf_counter() - t0)
     entailment_score = float(score[ent_idx])
     _set_cached(conn, key, entailment_score)
     return entailment_score
@@ -191,6 +208,8 @@ def nli_batch(pairs: List[Tuple[str, str]]) -> List[float]:
         if key not in key_to_input:
             key_to_input[key] = _truncate(premise, hypothesis)
 
+    _nli_count(requests=len(pairs),
+               cache_hits=sum(1 for s in scores_by_index if s is not None))
     if key_to_input:
         model = MM.get_nli()
         ent_idx = _entailment_index()
@@ -198,8 +217,10 @@ def nli_batch(pairs: List[Tuple[str, str]]) -> List[float]:
         unique_inputs = [key_to_input[k] for k in unique_keys]
         for batch_start in range(0, len(unique_inputs), BATCH_SIZE):
             batch = unique_inputs[batch_start : batch_start + BATCH_SIZE]
+            t0 = time.perf_counter()
             with _model_lock:
                 scores = model.predict(batch, apply_softmax=True)
+            _nli_count(model_pairs=len(batch), model_sec=time.perf_counter() - t0)
             write_rows: List[Tuple[str, float]] = []
             for j, score_arr in enumerate(scores):
                 key = unique_keys[batch_start + j]
