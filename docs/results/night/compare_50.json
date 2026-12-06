@@ -1,0 +1,121 @@
+{
+ "papers": 50,
+ "graft": {
+  "pairs": 1224,
+  "pairs_per_paper": 24.48,
+  "multi_hop_share": 0.049,
+  "grounding": {
+   "nli_entailed_rate": 0.9796,
+   "nli_mean": 0.9704,
+   "numbers_consistent_rate": 1.0
+  },
+  "shortcut_overlap": 0.6863,
+  "diversity": {
+   "near_duplicate_rate": 0.0131,
+   "question_words_mean": 12.9828,
+   "answer_words_mean": 15.8317,
+   "question_word_mix": {
+    "what": 932,
+    "how": 145,
+    "which": 70,
+    "why": 30,
+    "who": 26,
+    "other": 16,
+    "where": 3,
+    "when": 2
+   }
+  },
+  "evidence": {
+   "chars_mean": 168.4747,
+   "has_pages_rate": 1.0,
+   "provenance_stamped_rate": 1.0
+  },
+  "coverage": {
+   "page_coverage_mean": 0.767
+  },
+  "cost": {
+   "llm_calls_per_pair": 5.6,
+   "pipeline_wall_s_per_pair": 1.2
+  }
+ },
+ "benchmark": {
+  "pairs": 385,
+  "pairs_per_paper": 7.7,
+  "grounding": {
+   "nli_entailed_rate": 0.3844,
+   "nli_mean": 0.3823,
+   "numbers_consistent_rate": 0.961
+  },
+  "shortcut_overlap": 0.7197,
+  "diversity": {
+   "near_duplicate_rate": 0.0,
+   "question_words_mean": 12.5143,
+   "answer_words_mean": 24.7065,
+   "question_word_mix": {
+    "what": 135,
+    "how": 105,
+    "is": 38,
+    "why": 37,
+    "does": 32,
+    "other": 13,
+    "are": 13,
+    "can": 8,
+    "which": 3,
+    "where": 1
+   }
+  },
+  "evidence": {
+   "chars_mean": 3601.1455,
+   "has_pages_rate": 0.0
+  },
+  "type_mix": {
+   "abstractive": 240,
+   "extractive": 145
+  },
+  "source_mix": {
+   "text-image": 129,
+   "text": 208,
+   "text-table": 20,
+   "text-table-image": 28
+  }
+ },
+ "overlap": {
+  "bench_sections_containing_graft_evidence": 0.6935
+ },
+ "retrieval_hit@5": {
+  "bm25": {
+   "graft_recall@5": 0.9489,
+   "graft_doc_hit@5": 0.9747,
+   "bench_section_hit@5": 0.9455
+  },
+  "vector": {
+   "graft_recall@5": 0.7868,
+   "graft_doc_hit@5": 0.9224,
+   "bench_section_hit@5": 0.9195
+  },
+  "hybrid": {
+   "graft_recall@5": 0.933,
+   "graft_doc_hit@5": 0.9763,
+   "bench_section_hit@5": 0.9584
+  }
+ },
+ "judge": {
+  "model": "mistralai/Mistral-Small-3.2-24B-Instruct-2506",
+  "graft": {
+   "n_judged": 60,
+   "n_sample": 60,
+   "answerable": 1.0,
+   "correct": 1.0,
+   "self_contained": 1.0,
+   "quality_mean": 4.3333
+  },
+  "benchmark": {
+   "n_judged": 60,
+   "n_sample": 60,
+   "answerable": 0.95,
+   "correct": 0.9167,
+   "self_contained": 0.9833,
+   "quality_mean": 4.05
+  }
+ }
+}
