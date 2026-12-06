@@ -1,0 +1,57 @@
+# vLLM for GRAFT on one a100-40g. Keep
+# image digest and model revision identical across variants (tested).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: vllm
+  namespace: graft
+  labels: {app: vllm, gpu-variant: a100-40g}
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate          # one GPU: never run two pods at once
+  selector:
+    matchLabels: {app: vllm}
+  template:
+    metadata:
+      labels: {app: vllm, gpu-variant: a100-40g}
+    spec:
+      nodeSelector:
+        REPLACE_WITH_A100_NODE_LABEL: "true"   # placeholder: must be the A100 node, never the L40S
+      containers:
+        - name: vllm
+          image: vllm/vllm-openai:v0.34.0@sha256:20fdb089454afbb324efa4110a2c025ff7b27cc1a086e07aa580b18df8ad1ce1
+          args:
+            - --model=cyankiwi/Qwen3-30B-A3B-Instruct-2507-AWQ-4bit
+            - --revision=8d3f99eda08b18a8090de5289ff02e6dc51d47e2
+            - --served-model-name=cyankiwi/Qwen3-30B-A3B-Instruct-2507-AWQ-4bit
+            - --max-model-len=16384
+            - --max-num-seqs=48
+            - --gpu-memory-utilization=0.92
+            - --enable-prefix-caching
+            - --port=8000
+          env:
+            - {name: HF_HOME, value: /models}
+            - {name: HF_HUB_OFFLINE, value: "0"}   # set to "1" after the first download
+          ports:
+            - containerPort: 8000
+          resources:
+            limits:
+              nvidia.com/gpu: 1
+              memory: 48Gi
+            requests:
+              cpu: "8"
+              memory: 32Gi
+          readinessProbe:
+            httpGet: {path: /health, port: 8000}
+            initialDelaySeconds: 60
+            periodSeconds: 10
+            failureThreshold: 90      # first start downloads ~18 GB
+          volumeMounts:
+            - {name: hf-cache, mountPath: /models}
+            - {name: shm, mountPath: /dev/shm}
+      volumes:
+        - name: hf-cache
+          persistentVolumeClaim: {claimName: graft-hf-cache}
+        - name: shm
+          emptyDir: {medium: Memory, sizeLimit: 8Gi}

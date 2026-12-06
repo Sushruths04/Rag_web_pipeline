@@ -49,3 +49,17 @@ Also 3b28da9: `scripts/test_all.sh` works from any checkout. A background monito
 After item 3: engine **801 passed, 4 skipped**; backend **87 passed**.
 
 Open: no end-to-end test of the live route yet. Item 5 (recorded live run, replayed offline) adds it.
+
+## Item 4: scale readiness (branch wp5-scale-readiness, 2026-12-06)
+
+| Item | Commit | What changed | New tests |
+|---|---|---|---|
+| WP2a stage profile | c4a85f1 | Every run writes `artifacts/stage_profile.json`: per stage wall time, LLM calls (per role), LLM seconds, estimated tokens, LLM errors, NLI requests / cache hits / model pairs / model seconds, edge-cache counters; also `profile.*` metrics | 3 + E2E |
+| F9 crash safety | 186f8ea | Killed worker → run fails with "worker died (exit code N)" instead of hanging in "running"; atomic `state.pkl`; eval stages rebuild retrievers after a restart; **one persisted LLM budget per run** (extract had its own, so a live run could spend ~2× `max_cost_usd`, and a retry reset the spend) | 5 (incl. real SIGKILL + resume) |
+| 4c vLLM + benchmark | 2174fb3 | `deploy/k8s/` pinned manifests (vLLM v0.34.0 by digest; Qwen3-30B-A3B-Instruct-2507 4-bit by revision) for A100 80/40 GB; `scripts/bench_llm.py` replays GRAFT's real prompt mix | 12 |
+
+Prompt mix measured by `bench_llm.py --dry-run` (char/4 estimate, test corpus): canonical ≈1,140 tokens, edge ≈895, segment ≈780, self-containment ≈213 input tokens per call.
+
+After item 4: engine **813 passed, 4 skipped**; backend **95 passed**.
+
+Not done yet: `kubectl apply --dry-run=client` (needs cluster access), the real A100 benchmark (needs the GPU).
