@@ -63,3 +63,24 @@ Prompt mix measured by `bench_llm.py --dry-run` (char/4 estimate, test corpus): 
 After item 4: engine **813 passed, 4 skipped**; backend **95 passed**.
 
 Not done yet: `kubectl apply --dry-run=client` (needs cluster access), the real A100 benchmark (needs the GPU).
+
+## Item 5: recorded live run (branch wp6-live-replay, 2026-12-06)
+
+| Commit | What |
+|---|---|
+| d270104 | `API_EXTRA_BODY` (e.g. `enable_thinking: false`), `LLM_BACKEND=record|replay` (strict replay, no key or network) |
+| f7fa83c | Live run recorded + offline replay E2E test |
+
+Live run: `scripts/record_live_run.py`, RWTH API, `Qwen/Qwen3.8-27B` (thinking off), `ecma404_json.pdf` (16 pages), LLM on 12 chunks.
+
+| Measure | Value |
+|---|---|
+| Status | completed, 19/19 stages, 200.8 s wall |
+| LLM calls | 232 (0 errors), ≈163k input / ≈11k output tokens (char/4 estimate) |
+| Cost | ≤ $0.197 at **assumed** upper-bound prices (1.0 / 3.0 USD per Mtok); the real tariff was not given |
+| GT | 75 facts → 33 live pairs (gates dropped 23 abstentions, 5 ungrounded answers); 22 tune / 11 holdout |
+| Holdout eval | lexical recall 1.000, evidence recall 0.909 (one unit's lexical credit withdrawn by the evidence check) |
+
+Replay: `production/backend/tests/test_live_replay.py` reruns the live route offline in ≈6 s with the same 232 calls, same 33 pairs, 0 replay misses. The fixture holds prompt hashes and responses only; checked that the API key is not in any committed file.
+
+After item 5: engine **819 passed, 4 skipped**; backend **96 passed**.
