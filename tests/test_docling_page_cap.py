@@ -70,3 +70,23 @@ def test_web_stage_uses_engine_default():
            / "production/backend/app/stages/graft.py").read_text()
     assert 'ctx.config.get("docling_page_cap", 8)' not in src
     assert "DEFAULT_DOCLING_PAGE_CAP" in src
+
+
+def test_docling_failure_is_marked_not_silent(calls, monkeypatch):
+    """Night run: missing Docling model files (offline) silently dropped every
+    table of 8/50 papers. The fallback must carry a machine-readable note."""
+    import rag_gt.ingestion.docling_pdf as dp
+
+    def broken(*a, **k):
+        raise RuntimeError("LocalEntryNotFoundError: model not cached")
+
+    monkeypatch.setattr(dp, "extract_pdf_docling_with_layout", broken)
+    res = ing.ingest_document(_profile(12))
+    assert res.backend_used == ing.BACKEND_LEGACY
+    assert ing.DOCLING_FAILED_NOTE in res.notes
+    assert calls["legacy"] == 1
+
+
+def test_docling_success_has_no_failure_note(calls):
+    res = ing.ingest_document(_profile(12))
+    assert ing.DOCLING_FAILED_NOTE not in res.notes

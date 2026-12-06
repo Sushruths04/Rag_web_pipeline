@@ -53,3 +53,51 @@ def test_aggregate_reports_withdrawn_credit():
     agg = aggregate_evidence([row])
     assert agg["evidence_recall"] == 0.0
     assert agg["lexical_minus_evidence_recall"] == 1.0
+
+
+# --- v2 (night run): verbatim support and small NLI windows -----------------
+
+from app.evaluation.matching import EVIDENCE_METRIC_VERSION, verbatim_support, windows
+
+CAPTION_FACT = ("KN detection efficiencies using our observing strategy for a fiducial "
+                "depth of g = 24.3 and i = 23.9 and the fiducial EOS.")
+
+
+def test_verbatim_fact_inside_caption_is_supported_without_nli():
+    chunk = "TABLE IV. " + CAPTION_FACT + " Here O4 refers to simulation 2."
+    calls = []
+    ev = score_pair_evidence({"answer_clauses": [{"text": CAPTION_FACT}]}, [chunk],
+                             lambda ps: calls.extend(ps) or [0.006] * len(ps))
+    assert ev["evidence_recall"] == 1.0 and ev["verbatim_units"] == 1 and not calls
+
+
+def test_verbatim_rejects_inserted_negation():
+    unit = "the proposed estimator converges to the true impedance under dynamic grid conditions"
+    chunk = "the proposed estimator does not converge; it converges to the true impedance under dynamic grid conditions"
+    assert verbatim_support(unit, unit + " today")
+    neg = "the proposed estimator never converges to the true impedance under dynamic grid conditions"
+    assert not verbatim_support(unit, neg)
+    assert not verbatim_support(unit, "the proposed estimator converges")  # low coverage
+
+
+def test_verbatim_still_needs_numbers_first():
+    unit = "The test force for HV 10 is 98.07 N and dwell is 15 s."
+    chunk = "The test force for HV 10 is 98.07 N and dwell is 16 s."
+    ev = score_pair_evidence({"answer_clauses": [{"text": unit}]}, [chunk], lambda ps: [1.0] * len(ps))
+    assert ev["evidence_recall"] == 0.0 and ev["numeric_blocked"] == 1
+
+
+def test_short_units_are_never_verbatim_shortcuts():
+    assert not verbatim_support("load 98 N", "load 98 N")
+
+
+def test_windows_include_a_single_sentence():
+    chunk = "Unrelated caption. The test force for HV 10 is 98.07 N. Another note. More text here."
+    ws = windows(UNIT, chunk)
+    assert any(w.strip() == "The test force for HV 10 is 98.07 N." for w in ws)
+    assert len(ws) == len(set(ws))
+
+
+def test_metric_version_is_reported():
+    agg = aggregate_evidence([{"recall": 1.0, "evidence_recall": 1.0, "evidence_hit": True}])
+    assert agg["metric_version"] == EVIDENCE_METRIC_VERSION == "v2"

@@ -15,6 +15,7 @@ retry lands on a stage whose carry is gone, the stage raises with a clear
 from __future__ import annotations
 
 import json
+import threading
 import time
 import pickle
 import sys
@@ -139,12 +140,13 @@ def ingest_stage(ctx: StageContext) -> None:
 
     state = _load_state(ctx)
     profiles = _require(state, "profiles", "profile")
-    from rag_gt.allpdf.ingest import DEFAULT_DOCLING_PAGE_CAP, TABLES_SKIPPED_NOTE
+    from rag_gt.allpdf.ingest import DEFAULT_DOCLING_PAGE_CAP, DOCLING_FAILED_NOTE, TABLES_SKIPPED_NOTE
 
     # One default for web and engine (review N1); an explicit config still wins.
     page_cap = int(ctx.config.get("docling_page_cap", DEFAULT_DOCLING_PAGE_CAP))
     ingests: dict[str, Any] = {}
     total_units = 0
+    docling_failed: list[str] = []
     for i, (doc_id, prof) in enumerate(profiles.items(), 1):
         ctx.check_cancel()
         with ctx.span("processing", f"ingest_{doc_id}", input={"backend": prof.recommended_backend}) as sp:
@@ -152,6 +154,8 @@ def ingest_stage(ctx: StageContext) -> None:
             ingests[doc_id] = ing
             total_units += ing.n_units
             tables_skipped = TABLES_SKIPPED_NOTE in ing.notes
+            if DOCLING_FAILED_NOTE in ing.notes:
+                docling_failed.append(doc_id)
             sp.output = {
                 "units": ing.n_units, "chars": ing.char_count, "backend": ing.backend_used,
                 "pages_covered": ing.pages_covered, "page_count": prof.page_count,
@@ -163,8 +167,15 @@ def ingest_stage(ctx: StageContext) -> None:
         ctx.log("info", f"{doc_id}: {ing.n_units} units, {ing.char_count} chars via {ing.backend_used}")
         ctx.progress(i, len(profiles), doc_id)
     state["ingests"] = ingests
+    state["docling_failed"] = docling_failed
     _save_state(ctx, state)
     ctx.metric("units", total_units)
+    # A silent fallback loses every table of the paper (night run: missing
+    # model files in offline mode hit 8 of 50 papers without any error).
+    ctx.metric("docling_failed", len(docling_failed))
+    if docling_failed:
+        ctx.log("warning", f"Docling failed for {len(docling_failed)}/{len(profiles)} papers; "
+                f"they were read as plain text without table structure: {', '.join(docling_failed[:10])}")
 
 
 def chunk_stage(ctx: StageContext) -> None:
@@ -297,12 +308,15 @@ class CostBudget:
     def __init__(self, max_cost_usd: float, spent: float = 0.0) -> None:
         self.max_cost_usd = float(max_cost_usd)
         self.spent = float(spent)
+        self._lock = threading.Lock()
 
     def add(self, cost: float) -> None:
-        self.spent += cost
-        if self.max_cost_usd > 0 and self.spent > self.max_cost_usd:
+        with self._lock:  # extract / graph / qagen call the LLM from threads
+            self.spent += cost
+            spent = self.spent
+        if self.max_cost_usd > 0 and spent > self.max_cost_usd:
             raise BudgetExceeded(
-                f"LLM budget exceeded: ${self.spent:.4f} > ${self.max_cost_usd:.4f} cap"
+                f"LLM budget exceeded: ${spent:.4f} > ${self.max_cost_usd:.4f} cap"
             )
 
 
@@ -428,6 +442,59 @@ def _skip_import(ctx: StageContext, what: str) -> bool:
 DEFAULT_GT_IMPORT = _WORKTREE_ROOT / "data" / "eval_results" / "allpdf_qa_pairs_verified_bbox.json"
 
 
+_EMBED_LOCK = threading.Lock()
+
+
+def _doc_workers(ctx: StageContext) -> int:
+    """Papers processed concurrently in graph / qagen (config ``doc_workers``).
+
+    The per-paper work in these stages is a sequence of LLM calls, so it is
+    bound by API latency, not compute. 1 (default) keeps the sequential loop.
+    """
+    try:
+        return max(1, int(ctx.config.get("doc_workers", 1)))
+    except (TypeError, ValueError):
+        return 1
+
+
+def _map_docs(ctx: StageContext, docs: list, fn, workers: int) -> dict:
+    """Run ``fn(doc_id)`` for every paper; results keyed in input order.
+
+    Progress is reported as papers finish; the first error is re-raised after
+    pending work is cancelled; a cancel request stops scheduling new papers.
+    """
+    out: dict = {}
+    if workers <= 1 or len(docs) <= 1:
+        for i, d in enumerate(docs, 1):
+            ctx.check_cancel()
+            out[d] = fn(d)
+            ctx.progress(i, len(docs), d)
+        return out
+    from concurrent.futures import FIRST_EXCEPTION, ThreadPoolExecutor, wait
+
+    def run(d):
+        ctx.check_cancel()
+        return fn(d)
+
+    done_n = 0
+    with ThreadPoolExecutor(max_workers=min(workers, len(docs)),
+                            thread_name_prefix=f"{ctx.stage}-doc") as pool:
+        futs = {pool.submit(run, d): d for d in docs}
+        pending = set(futs)
+        while pending:
+            finished, pending = wait(pending, return_when=FIRST_EXCEPTION)
+            for f in finished:
+                err = f.exception()
+                if err is not None:
+                    for p in pending:
+                        p.cancel()
+                    raise err
+                out[futs[f]] = f.result()
+                done_n += 1
+                ctx.progress(done_n, len(docs), futs[f])
+    return {d: out[d] for d in docs}
+
+
 def graph_stage(ctx: StageContext) -> None:
     _bootstrap()
     if _skip_import(ctx, "the fact graph"):
@@ -442,26 +509,43 @@ def graph_stage(ctx: StageContext) -> None:
     max_pairs = int(ctx.config.get("max_pairs", 400))
 
     mem = _MEM.setdefault(ctx.run_id, {})
-    mem["sfg"] = {}
-    total_edges = 0
-    for i, doc_id in enumerate(profiles, 1):
-        ctx.check_cancel()
+
+    def one(doc_id):
         facts = kept[doc_id]
         eff = min(max_pairs, max(60, len(facts) * 3))
         with ctx.span("embedding", f"embed_{doc_id}", input={"facts": len(facts)}) as esp:
-            _, index, embed_sec = _embed_and_index(facts)
+            with _EMBED_LOCK:  # one shared embedding model
+                _, index, embed_sec = _embed_and_index(facts)
             esp.output = {"seconds": embed_sec}
             esp.extra = {"index": "faiss"}
         ctx.log("info", f"{doc_id}: embedded {len(facts)} facts in {embed_sec}s")
         with ctx.span("processing", f"graph_{doc_id}", input={"candidate_budget": eff}) as sp:
             sfg = _build_graph(facts, index, answer_llm, profiles[doc_id].doc_type_guess, eff)
-            mem["sfg"][doc_id] = sfg
-            total_edges += sfg.edge_count
             sp.output = {"edges": sfg.edge_count, "classified_pairs": sfg.classified_pairs}
         ctx.log("info", f"{doc_id}: {sfg.edge_count} edges from {sfg.classified_pairs} classified pairs")
-        ctx.progress(i, len(profiles), doc_id)
+        return sfg
+
+    mem["sfg"] = _map_docs(ctx, list(profiles), one, _doc_workers(ctx))
+    total_edges = sum(g.edge_count for g in mem["sfg"].values())
     ctx.metric("edges", total_edges)
     ctx.metric("llm_cost_usd", round(budget.spent, 6))
+
+
+def _cap_single_chains(chains: list, n_single: int, cap: int) -> tuple[list, int]:
+    """Keep at most ``cap`` single-fact chains, evenly spread over the paper.
+
+    ``_build_chains`` returns the single-fact chains first, in document order,
+    then the multi-hop chains. The multi-hop chains are always kept. Even
+    spacing (not random) keeps page coverage and is deterministic. The QA
+    gates downstream are unchanged: this only limits how many candidates are
+    sent to them.
+    """
+    if cap <= 0 or n_single <= cap:
+        return chains, n_single
+    singles, rest = chains[:n_single], chains[n_single:]
+    step = n_single / cap
+    picked = [singles[int(i * step)] for i in range(cap)]
+    return picked + rest, cap
 
 
 def sample_stage(ctx: StageContext) -> None:
@@ -483,12 +567,18 @@ def sample_stage(ctx: StageContext) -> None:
 
     chains_by_doc: dict[str, list] = {}
     n_single_total = n_multi_total = 0
+    # Candidate single-fact questions per paper (0 = one per kept fact). QA
+    # generation otherwise scales with paper length, not with the pairs wanted.
+    max_single = max(0, int(ctx.config.get("max_single_chains", 0) or 0))
+    n_single_available = 0
     docs = list(kept)
     for i, doc_id in enumerate(docs, 1):
         ctx.check_cancel()
         sfg = mem["sfg"][doc_id]
         with ctx.span("processing", f"sample_{doc_id}") as sp:
             chains, n_single, n_two = _build_chains(sfg, kept[doc_id], target, rng)
+            n_single_available += n_single
+            chains, n_single = _cap_single_chains(chains, n_single, max_single)
             if mh_chains > 0:
                 local = {tuple(c.fact_ids) for c in chains}
                 mh = sfg.walk_typed_paths(
@@ -505,6 +595,7 @@ def sample_stage(ctx: StageContext) -> None:
     state["chains"] = chains_by_doc
     _save_state(ctx, state)
     ctx.metric("chains_single", n_single_total)
+    ctx.metric("chains_single_available", n_single_available)
     ctx.metric("chains_multihop", n_multi_total)
 
 
@@ -525,24 +616,22 @@ def qagen_stage(ctx: StageContext) -> None:
     # imported pair passed (review F2). Local NLI, no API cost.
     score_necessity = bool(ctx.config.get("score_necessity", True))
 
-    pairs_by_doc: dict[str, list] = {}
-    obs_by_doc: dict[str, dict] = {}
-    total = 0
-    docs = list(chains_by_doc)
-    for i, doc_id in enumerate(docs, 1):
-        ctx.check_cancel()
+    def one(doc_id):
         facts_by_id = {f.fact_id: f for f in kept[doc_id]}
+        obs: dict = {}
         with ctx.span("processing", f"qagen_{doc_id}", input={"chains": len(chains_by_doc[doc_id])}) as sp:
             pairs = _run_qgen(
                 chains_by_doc[doc_id], facts_by_id, llm, answer_llm,
-                score_necessity=score_necessity,
+                score_necessity=score_necessity, obs_out=obs,
             )
-            pairs_by_doc[doc_id] = pairs
-            obs_by_doc[doc_id] = dict(getattr(_run_qgen, "last_obs", {}) or {})
-            total += len(pairs)
             sp.output = {"pairs": len(pairs)}
         ctx.log("info", f"{doc_id}: {len(pairs)} QA pairs generated")
-        ctx.progress(i, len(docs), doc_id)
+        return pairs, obs
+
+    results = _map_docs(ctx, list(chains_by_doc), one, _doc_workers(ctx))
+    pairs_by_doc = {d: r[0] for d, r in results.items()}
+    obs_by_doc = {d: r[1] for d, r in results.items()}
+    total = sum(len(p) for p in pairs_by_doc.values())
     state["pairs"] = pairs_by_doc
     state["qgen_obs"] = obs_by_doc
     state["generator"] = {"gt_model": llm.model, "answer_model": answer_llm.model,

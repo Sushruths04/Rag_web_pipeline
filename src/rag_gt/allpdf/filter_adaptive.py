@@ -37,6 +37,7 @@ from rag_gt.facts.domain_filter import (
     SOURCE_TASK_HEADING_RE,
     SOURCE_TASK_PROMPT_RE,
     filter_fact_domain,
+    is_bibliography_entry,
     fact_domain_reject_reason,
     has_dangling_anaphora,
     is_bare_numbered_heading,
@@ -155,6 +156,8 @@ def _relaxed_reject(fact: Fact, front_matter_pages: frozenset[int] = frozenset()
         return "front_matter_artifact"
     if BIBLIOGRAPHY_RE.search(ta):
         return "bibliography"
+    if is_bibliography_entry(text):
+        return "bibliography_entry"
 
     # --- ISO / standards document-structure artefacts (RC-1, RC-2) ---
     # Note: the controlled-copy watermark (RC-4) is STRIPPED, not rejected, in
@@ -213,7 +216,7 @@ def _minimal_reject(fact: Fact) -> str | None:
     ta = _ascii(text)
     if REFERENCE_HEADING_RE.match(ta):
         return "reference_heading"
-    if BIBLIOGRAPHY_RE.search(ta):
+    if BIBLIOGRAPHY_RE.search(ta) or is_bibliography_entry(text):
         return "bibliography"
     if len(text) < 20:
         return "too_short"
