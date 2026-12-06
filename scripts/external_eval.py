@@ -37,15 +37,40 @@ def toks(s: str) -> list[str]:
     return _TOK.findall((s or "").lower())
 
 
+def _fetch_json(url: str, timeout: float = 60.0):
+    """GET JSON over IPv4: on this network IPv6 connects hang without error."""
+    import socket
+
+    orig = socket.getaddrinfo
+
+    def v4(*a, **k):
+        res = orig(*a, **k)
+        return [r for r in res if r[0] == socket.AF_INET] or res
+
+    socket.getaddrinfo = v4
+    try:
+        with urllib.request.urlopen(url, timeout=timeout) as r:
+            return json.loads(r.read())
+    finally:
+        socket.getaddrinfo = orig
+
+
 def section_text(bench: Path, doc: str, sec: int) -> str:
+    """Gold section text; cached slim copy. A paper whose corpus file cannot be
+    fetched yields "" (its queries are skipped) instead of stopping the run."""
     cdir = bench / "corpus"
     cdir.mkdir(exist_ok=True)
     f = cdir / f"{doc}.json"
     if not f.exists():
-        with urllib.request.urlopen(CORPUS_URL.format(doc), timeout=120) as r:
-            data = json.loads(r.read())
+        try:
+            data = _fetch_json(CORPUS_URL.format(doc))
+        except Exception as e:  # noqa: BLE001
+            print(f"  corpus fetch failed for {doc}: {type(e).__name__}: {e}", flush=True)
+            data = {"sections": [], "fetch_error": type(e).__name__}
         # keep only section texts (drop base64 images) to save disk
         slim = {"id": doc, "sections": [{"text": s.get("text", "")} for s in data.get("sections", [])]}
+        if "fetch_error" in data:
+            slim["fetch_error"] = data["fetch_error"]
         f.write_text(json.dumps(slim), encoding="utf-8")
         time.sleep(0.5)
     secs = json.loads(f.read_text(encoding="utf-8"))["sections"]
