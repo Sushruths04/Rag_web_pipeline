@@ -84,3 +84,18 @@ Live run: `scripts/record_live_run.py`, RWTH API, `Qwen/Qwen3.8-27B` (thinking o
 Replay: `production/backend/tests/test_live_replay.py` reruns the live route offline in ≈6 s with the same 232 calls, same 33 pairs, 0 replay misses. The fixture holds prompt hashes and responses only; checked that the API key is not in any committed file.
 
 After item 5: engine **819 passed, 4 skipped**; backend **96 passed**.
+
+## Demo rehearsal (2026-12-06)
+
+`scripts/demo_rehearsal.py`: backend in production mode (worker process per run), both routes over HTTP, offline. **DEMO READY.**
+
+| Run | Status | Pairs (holdout) | Recall lexical / evidence | Wall |
+|---|---|---|---|---|
+| A imported | completed | 49 (17) | 0.941 / 0.824 | 13 s |
+| B live, replayed | completed | 33 (11) | 1.000 / 0.909 | 7 s |
+
+Both reports show the GT-source banner and the holdout note. See `docs/DEMO.md`.
+
+## Status of the pre-A100 build
+
+Items 1–5 done (tags m1–m5). Waiting on outside input: `kubectl --dry-run` validation (cluster access), the A100 benchmark (GPU), the real API tariff (the cost figures use assumed upper-bound prices).
