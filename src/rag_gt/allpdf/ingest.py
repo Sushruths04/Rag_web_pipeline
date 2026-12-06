@@ -15,6 +15,7 @@ extraction with a recorded note, so the autonomous pipeline never hard-stops.
 
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass, field
 from typing import List, Optional, Tuple
 
@@ -27,6 +28,21 @@ from rag_gt.allpdf.preflight import (
     DocProfile,
 )
 from rag_gt.core.types import SourceUnit
+
+
+def _default_page_cap() -> int:
+    try:
+        return max(1, int(os.getenv("GRAFT_DOCLING_PAGE_CAP", "60")))
+    except ValueError:
+        return 60
+
+
+# Single source of truth for the Docling page bound (review N1). The web stage
+# used to default to 8 while the engine used 40/60, so any table-dense PDF over
+# 8 pages silently lost its table structure in the web app while the page
+# coverage gate still passed.
+DEFAULT_DOCLING_PAGE_CAP = _default_page_cap()
+TABLES_SKIPPED_NOTE = "tables_skipped_over_cap"
 
 
 @dataclass
@@ -79,7 +95,7 @@ def ingest_document(
     *,
     page_range: Optional[Tuple[int, int]] = None,
     allow_docling: bool = True,
-    docling_page_cap: int = 40,
+    docling_page_cap: Optional[int] = None,
 ) -> IngestResult:
     """Ingest one document according to its profile.
 
@@ -88,6 +104,8 @@ def ingest_document(
     unless an explicit ``page_range`` is supplied. This keeps autonomous runs
     bounded while exercising the same code path on smaller documents.
     """
+    if docling_page_cap is None:
+        docling_page_cap = DEFAULT_DOCLING_PAGE_CAP
     path, doc_id, sha = profile.path, profile.doc_id, profile.source_sha256
     backend = profile.recommended_backend
     notes: List[str] = []
@@ -120,6 +138,7 @@ def ingest_document(
         )
         logger.warning(f"[ingest] {msg}")
         notes.append(msg)
+        notes.append(TABLES_SKIPPED_NOTE)  # machine-readable: surfaced in reports
         backend = BACKEND_LEGACY
         want_docling = False
 

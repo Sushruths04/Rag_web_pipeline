@@ -10,6 +10,7 @@ from typing import Optional
 from fastapi import FastAPI, Form, HTTPException, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, JSONResponse
 
+from app.doc_identity import UploadRejected, save_upload, validate_upload
 from app.db.store import Store
 from app.models import RunDetail, RunSummary, StageInfo
 from app.orchestrator.events import EventBus
@@ -57,14 +58,30 @@ def create_app(data_dir: Optional[Path] = None, mode: str = "thread") -> FastAPI
         except json.JSONDecodeError:
             raise HTTPException(422, "config must be valid JSON")
         mgr: RunManager = app.state.manager
+        # Validate every upload before creating the run, so a bad file never
+        # leaves a half-created run behind (review F5).
+        blobs: list[tuple[str, bytes]] = []
+        for f in files:
+            data = await f.read()
+            name = f.filename or "upload.pdf"
+            try:
+                validate_upload(name, data)
+            except UploadRejected as e:
+                raise HTTPException(422, str(e))
+            blobs.append((name, data))
         # prepare -> save uploads -> launch, so the first stage never races
         # the file writes.
         run_id = mgr.prepare_run(cfg, pipeline=pipeline)
         updir = mgr.data_dir / run_id / "uploads"
-        for f in files:
-            (updir / Path(f.filename).name).write_bytes(await f.read())
+        saved = [save_upload(updir, name, data) for name, data in blobs]
         mgr.launch_run(run_id)
-        return {"run_id": run_id}
+        return {
+            "run_id": run_id,
+            "documents": [
+                {"doc_id": s.doc_id, "sha256": s.sha256, "duplicate_of": s.duplicate_of}
+                for s in saved
+            ],
+        }
 
     @app.get("/api/runs")
     def list_runs():
