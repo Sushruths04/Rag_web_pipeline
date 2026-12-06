@@ -119,7 +119,10 @@ def ingest_stage(ctx: StageContext) -> None:
 
     state = _load_state(ctx)
     profiles = _require(state, "profiles", "profile")
-    page_cap = int(ctx.config.get("docling_page_cap", 8))
+    from rag_gt.allpdf.ingest import DEFAULT_DOCLING_PAGE_CAP, TABLES_SKIPPED_NOTE
+
+    # One default for web and engine (review N1); an explicit config still wins.
+    page_cap = int(ctx.config.get("docling_page_cap", DEFAULT_DOCLING_PAGE_CAP))
     ingests: dict[str, Any] = {}
     total_units = 0
     for i, (doc_id, prof) in enumerate(profiles.items(), 1):
@@ -128,7 +131,15 @@ def ingest_stage(ctx: StageContext) -> None:
             ing = ingest_document(prof, docling_page_cap=page_cap)
             ingests[doc_id] = ing
             total_units += ing.n_units
-            sp.output = {"units": ing.n_units, "chars": ing.char_count, "backend": ing.backend_used}
+            tables_skipped = TABLES_SKIPPED_NOTE in ing.notes
+            sp.output = {
+                "units": ing.n_units, "chars": ing.char_count, "backend": ing.backend_used,
+                "pages_covered": ing.pages_covered, "page_count": prof.page_count,
+                "tables_skipped": tables_skipped, "notes": ing.notes,
+            }
+        if tables_skipped:
+            ctx.log("warning", f"{doc_id}: {prof.page_count} pages > docling_page_cap={page_cap}; "
+                    "table structure NOT extracted (legacy text only)")
         ctx.log("info", f"{doc_id}: {ing.n_units} units, {ing.char_count} chars via {ing.backend_used}")
         ctx.progress(i, len(profiles), doc_id)
     state["ingests"] = ingests
@@ -209,7 +220,12 @@ def extract_stage(ctx: StageContext) -> None:
             )
             extracts[doc_id] = res
             total += res.n_facts
-            sp.output = {"facts": res.n_facts, "canonical": res.n_canonical, "path": res.extraction_path}
+            sp.output = {"facts": res.n_facts, "canonical": res.n_canonical,
+                         "path": res.extraction_path, "chunk_outcomes": res.chunk_outcomes}
+        fb = res.chunk_outcomes.get("llm_error_fallback", 0) + res.chunk_outcomes.get("llm_empty_fallback", 0)
+        if fb:
+            ctx.log("warning", f"{doc_id}: {fb} chunk(s) fell back to rule-based extraction "
+                    f"({res.chunk_outcomes})")
         ctx.log("info", f"{doc_id}: {res.n_facts} facts ({res.extraction_path}), {res.n_canonical} canonical")
         ctx.progress(i, len(profiles), doc_id)
     state["extracts"] = extracts
@@ -287,6 +303,19 @@ class LivePricingRequired(RuntimeError):
 
 class TracedLLM:
     """Wraps the rag_gt `LLM` protocol; one `llm` span per generate() call."""
+
+    @property
+    def model(self) -> str | None:
+        """The wrapped adapter's model id. Caches key on it (review F4): hiding
+        it made every model share the edge-cache key "unknown"."""
+        return getattr(self._inner, "model", None)
+
+    def __getattr__(self, name: str) -> Any:
+        # Delegate adapter attributes the engine probes for (e.g. _tracker),
+        # without shadowing this wrapper's own fields.
+        if name.startswith("__") or name in {"_inner", "_ctx", "_role", "_budget"}:
+            raise AttributeError(name)
+        return getattr(self._inner, name)
 
     def __init__(self, inner: Any, ctx: StageContext, role: str, budget: CostBudget) -> None:
         self._inner = inner
@@ -504,15 +533,26 @@ def gt_dataset_stage(ctx: StageContext) -> None:
         with ctx.span("processing", "import_gt", input={"path": str(src)}) as sp:
             data = json.loads(src.read_text(encoding="utf-8"))
             all_pairs = data["pairs"] if isinstance(data, dict) and "pairs" in data else data
-            # keep only pairs whose source doc matches an uploaded PDF, so the
-            # eval track scores retrieval over a corpus that actually contains
-            # the evidence
-            def _matches(pair_doc: str) -> bool:
-                base = pair_doc[:-5] if pair_doc.endswith("_full") else pair_doc
-                return any(u.startswith(base) or base.startswith(u) for u in uploaded)
+            # Keep only pairs whose source doc is EXACTLY an uploaded PDF
+            # (optionally via an explicit config doc_map). The old two-way
+            # prefix test matched empty doc names to everything and attached
+            # labels to the wrong edition (review F5).
+            from app.doc_identity import match_gt_doc
 
-            pairs = [p for p in all_pairs if _matches(str(p.get("doc", "")))]
-            sp.output = {"pairs_total": len(all_pairs), "pairs_matching_corpus": len(pairs)}
+            doc_map = ctx.config.get("doc_map") or {}
+            pairs, unmatched = [], {}
+            for p in all_pairs:
+                pdoc = str(p.get("doc", ""))
+                target = match_gt_doc(pdoc, uploaded, doc_map)
+                if target is None:
+                    unmatched[pdoc or "<empty>"] = unmatched.get(pdoc or "<empty>", 0) + 1
+                    continue
+                pairs.append({**p, "doc_id": target})
+            sp.output = {
+                "pairs_total": len(all_pairs),
+                "pairs_matching_corpus": len(pairs),
+                "unmatched_by_doc": unmatched,
+            }
         ctx.log(
             "info",
             f"imported {len(pairs)}/{len(all_pairs)} verified GT pairs from "
