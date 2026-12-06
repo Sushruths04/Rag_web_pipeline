@@ -42,6 +42,7 @@ def _default_page_cap() -> int:
 # 8 pages silently lost its table structure in the web app while the page
 # coverage gate still passed.
 DEFAULT_DOCLING_PAGE_CAP = _default_page_cap()
+DOCLING_FAILED_NOTE = "docling_failed"  # machine-readable: surfaced in reports
 TABLES_SKIPPED_NOTE = "tables_skipped_over_cap"
 
 
@@ -166,6 +167,7 @@ def ingest_document(
                 raise RuntimeError("docling returned 0 units")
         except Exception as e:  # noqa: BLE001
             logger.warning(f"[ingest] docling failed for {doc_id}: {type(e).__name__}: {e}")
+            notes.append(DOCLING_FAILED_NOTE)
             notes.append(f"docling failed ({type(e).__name__}); fell back to legacy")
             backend = BACKEND_LEGACY
             text, units = _legacy(path, doc_id, sha, page_range)
