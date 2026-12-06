@@ -521,6 +521,23 @@ def graph_stage(ctx: StageContext) -> None:
     ctx.metric("llm_cost_usd", round(budget.spent, 6))
 
 
+def _cap_single_chains(chains: list, n_single: int, cap: int) -> tuple[list, int]:
+    """Keep at most ``cap`` single-fact chains, evenly spread over the paper.
+
+    ``_build_chains`` returns the single-fact chains first, in document order,
+    then the multi-hop chains. The multi-hop chains are always kept. Even
+    spacing (not random) keeps page coverage and is deterministic. The QA
+    gates downstream are unchanged: this only limits how many candidates are
+    sent to them.
+    """
+    if cap <= 0 or n_single <= cap:
+        return chains, n_single
+    singles, rest = chains[:n_single], chains[n_single:]
+    step = n_single / cap
+    picked = [singles[int(i * step)] for i in range(cap)]
+    return picked + rest, cap
+
+
 def sample_stage(ctx: StageContext) -> None:
     _bootstrap()
     if _skip_import(ctx, "the chains"):
@@ -540,12 +557,18 @@ def sample_stage(ctx: StageContext) -> None:
 
     chains_by_doc: dict[str, list] = {}
     n_single_total = n_multi_total = 0
+    # Candidate single-fact questions per paper (0 = one per kept fact). QA
+    # generation otherwise scales with paper length, not with the pairs wanted.
+    max_single = max(0, int(ctx.config.get("max_single_chains", 0) or 0))
+    n_single_available = 0
     docs = list(kept)
     for i, doc_id in enumerate(docs, 1):
         ctx.check_cancel()
         sfg = mem["sfg"][doc_id]
         with ctx.span("processing", f"sample_{doc_id}") as sp:
             chains, n_single, n_two = _build_chains(sfg, kept[doc_id], target, rng)
+            n_single_available += n_single
+            chains, n_single = _cap_single_chains(chains, n_single, max_single)
             if mh_chains > 0:
                 local = {tuple(c.fact_ids) for c in chains}
                 mh = sfg.walk_typed_paths(
@@ -562,6 +585,7 @@ def sample_stage(ctx: StageContext) -> None:
     state["chains"] = chains_by_doc
     _save_state(ctx, state)
     ctx.metric("chains_single", n_single_total)
+    ctx.metric("chains_single_available", n_single_available)
     ctx.metric("chains_multihop", n_multi_total)
 
 
