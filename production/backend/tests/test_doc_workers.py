@@ -153,3 +153,30 @@ def test_qagen_keeps_per_paper_observations_apart(monkeypatch, tmp_path):
     for d, c in chains.items():
         assert len(saved["pairs"][d]) == len(c)
         assert saved["qgen_obs"][d]["n_pairs_produced"] == len(c)
+
+
+# --- candidate cap for single-fact questions (night run: 19,522 facts → 11 h of qagen) ---
+
+from app.stages.graft import _cap_single_chains
+
+
+def test_cap_keeps_multihop_and_spreads_singles():
+    singles = [f"s{i}" for i in range(100)]
+    multi = ["m0", "m1"]
+    out, n = _cap_single_chains(singles + multi, 100, 10)
+    assert n == 10
+    assert out[-2:] == multi
+    assert out[:10] == [f"s{i}" for i in range(0, 100, 10)]  # even spread, document order
+
+
+@pytest.mark.parametrize("cap", [0, -1, 100, 500])
+def test_cap_off_or_not_binding_is_identity(cap):
+    chains = [f"s{i}" for i in range(100)] + ["m"]
+    out, n = _cap_single_chains(chains, 100, cap)
+    assert out == chains and n == 100
+
+
+def test_cap_is_deterministic():
+    chains = [f"s{i}" for i in range(397)]
+    assert _cap_single_chains(chains, 397, 40) == _cap_single_chains(chains, 397, 40)
+    assert len(set(_cap_single_chains(chains, 397, 40)[0])) == 40
