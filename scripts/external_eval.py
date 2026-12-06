@@ -77,6 +77,36 @@ def section_text(bench: Path, doc: str, sec: int) -> str:
     return secs[sec]["text"] if 0 <= sec < len(secs) else ""
 
 
+def shingles(tokens: list[str], n: int = 5) -> set[tuple]:
+    return {tuple(tokens[i:i + n]) for i in range(len(tokens) - n + 1)}
+
+
+def doc_sections(bench: Path, doc: str) -> list[str]:
+    f = bench / "corpus" / f"{doc}.json"
+    if not f.exists():
+        return []
+    return [s.get("text", "") for s in json.loads(f.read_text())["sections"]]
+
+
+def assign_section(chunk_text: str, sec_shingles: list[set], min_share: float = 0.3):
+    """Exact-location label for a chunk: the benchmark section holding most of its
+    5-word phrases, or None if no section holds at least `min_share` of them.
+    Shared vocabulary alone never counts (a passage from another section with no
+    common 5-gram gets share 0)."""
+    sh = shingles(toks(chunk_text))
+    if not sh or not sec_shingles:
+        return None, 0.0
+    shares = [len(sh & ss) / len(sh) for ss in sec_shingles]
+    best = max(range(len(shares)), key=shares.__getitem__)
+    return (best, shares[best]) if shares[best] >= min_share else (None, shares[best])
+
+
+def tau_b(a: list[float], b: list[float]) -> float:
+    from scipy.stats import kendalltau
+    t = kendalltau(a, b).statistic
+    return 0.0 if t != t else float(t)
+
+
 def doc_of(chunk_id: str) -> str:
     return chunk_id.rsplit("_c", 1)[0]
 
@@ -101,6 +131,12 @@ def main() -> int:
     ap.add_argument("--modes", nargs="+", default=["bm25", "vector", "hybrid", "hybrid+rerank"])
     ap.add_argument("--top-ks", nargs="+", type=int, default=[3, 5, 10])
     ap.add_argument("--containment", type=float, default=0.5)
+    ap.add_argument("--match", choices=["section_id", "containment"], default="section_id",
+                    help="section_id: chunk's best-matching benchmark section (5-gram share) must equal the gold "
+                         "section; containment: legacy vocabulary test (lenient, kept for comparison)")
+    ap.add_argument("--min-share", type=float, default=0.3)
+    ap.add_argument("--budgets", nargs="+", type=int, default=[150, 300, 600])
+    ap.add_argument("--rankings-out", type=Path, default=None)
     ap.add_argument("--embed-model", default="all-MiniLM-L6-v2")
     ap.add_argument("--out", type=Path, required=True)
     args = ap.parse_args()
@@ -121,9 +157,23 @@ def main() -> int:
         if rel["doc_id"] in docs:
             q = queries[qid]
             items.append({"qid": qid, "query": q["query"], "type": q.get("type"),
-                          "source": q.get("source"), "doc": rel["doc_id"],
+                          "source": q.get("source"), "doc": rel["doc_id"], "sec": int(rel["section_id"]),
                           "sec_tokens": set(toks(section_text(args.bench_dir, rel["doc_id"], int(rel["section_id"]))))})
     items = [it for it in items if it["sec_tokens"]]
+    sec_id_of, share_of, assigned = {}, {}, 0
+    if args.match == "section_id":
+        cache = {}
+        for c in chunks:
+            d = doc_of(c["chunk_id"])
+            if d not in cache:
+                cache[d] = [shingles(toks(t)) for t in doc_sections(args.bench_dir, d)]
+            if cache[d]:
+                sec, share = assign_section(c["text"], cache[d], args.min_share)
+                sec_id_of[c["chunk_id"]], share_of[c["chunk_id"]] = sec, share
+                assigned += sec is not None
+        n_lab = len(sec_id_of)
+        print(f"section labels: {assigned}/{n_lab} chunks of benchmark docs assigned "
+              f"({assigned / max(1, n_lab):.1%}) at min_share={args.min_share}", flush=True)
     print(f"corpus: {len(docs)} docs, {len(chunks)} chunks; external queries on these docs: {len(items)}", flush=True)
 
     t0 = time.time()
@@ -138,15 +188,32 @@ def main() -> int:
     def relevant(cid: str, it: dict) -> bool:
         if doc_of(cid) != it["doc"]:
             return False
+        if args.match == "section_id":
+            return sec_id_of.get(cid) == it["sec"]
         ct = toks(text_by_id.get(cid, ""))
         return bool(ct) and sum(t in it["sec_tokens"] for t in ct) / len(ct) >= args.containment
 
-    kmax = max(args.top_ks)
-    rows = []
+    kmax = max(max(args.top_ks), 30)
+    rows, budget_rows, saved = [], [], {}
+    words = {cid: len(toks(t)) for cid, t in text_by_id.items()}
     for mode in args.modes:
         t1 = time.time()
         ranked_all = [graft._retrieve(mem, mode, it["query"], kmax) for it in items]
         lat = (time.time() - t1) / max(1, len(items))
+        saved[mode] = {it["qid"]: [[cid, round(float(sc), 5)] for cid, sc in r] for it, r in zip(items, ranked_all)}
+        for B in args.budgets:  # same context size for every method
+            hits = ctx = 0
+            for it, ranked in zip(items, ranked_all):
+                used, take = 0, []
+                for cid, _ in ranked:
+                    if take and used + words.get(cid, 0) > B:
+                        break
+                    take.append(cid)
+                    used += words.get(cid, 0)
+                hits += any(relevant(c, it) for c in take)
+                ctx += len(take)
+            budget_rows.append({"retrieval": mode, "budget_words": B, "sec_hit": round(hits / len(items), 4),
+                                "mean_chunks": round(ctx / len(items), 2)})
         for k in args.top_ks:
             agg = defaultdict(float)
             by_type = defaultdict(lambda: [0, 0])
@@ -177,8 +244,9 @@ def main() -> int:
         if len(common) >= 3:
             for ours in ("f1_rw", "recall", "hit_rate"):
                 for theirs in ("sec_hit", "mrr"):
-                    agreement[f"{ours}~{theirs}"] = round(kendall_tau(
-                        [lb[r["config"]][ours] for r in common], [r[theirs] for r in common]), 3)
+                    xs, ys = [lb[r["config"]][ours] for r in common], [r[theirs] for r in common]
+                    agreement[f"{ours}~{theirs}"] = round(kendall_tau(xs, ys), 3)
+                    agreement[f"{ours}~{theirs}_tau_b"] = round(tau_b(xs, ys), 3)
             agreement["graft_winner"] = next((c for c, r in lb.items() if r.get("winner")), None)
             agreement["external_best_by_sec_hit"] = max(common, key=lambda r: (r["sec_hit"], -r["top_k"]))["config"]
             agreement["external_best_by_mrr"] = max(common, key=lambda r: (r["mrr"], -r["top_k"]))["config"]
@@ -187,12 +255,21 @@ def main() -> int:
             order = sorted(common, key=lambda r: -r["sec_hit"])
             w = agreement["graft_winner"]
             agreement["graft_winner_external_rank"] = next((i + 1 for i, r in enumerate(order) if r["config"] == w), None)
+            wr = next((r for r in common if r["config"] == w), None)
+            if wr:  # what deploying GRAFT's pick costs on the external metric
+                for m in ("sec_hit", "mrr"):
+                    agreement[f"regret_{m}"] = round(max(r[m] for r in common) - wr[m], 4)
 
     out = {"run_dir": str(args.run_dir), "n_docs": len(docs), "n_chunks": len(chunks),
-           "n_queries": len(items), "containment": args.containment, "index_build_s": round(build_s, 1),
+           "n_queries": len(items), "containment": args.containment, "match": args.match,
+           "min_share": args.min_share, "chunks_assigned": assigned, "chunks_labelled": len(sec_id_of),
+           "budget_rows": budget_rows, "index_build_s": round(build_s, 1),
            "rows": rows, "agreement": agreement}
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_text(json.dumps(out, indent=1), encoding="utf-8")
+    if args.rankings_out:
+        args.rankings_out.parent.mkdir(parents=True, exist_ok=True)
+        args.rankings_out.write_text(json.dumps(saved), encoding="utf-8")
     best = max(rows, key=lambda r: r["sec_hit"])
     print(json.dumps({"n_queries": len(items), "best_external": best["config"], "best_sec_hit": best["sec_hit"],
                       "agreement": agreement}, indent=1))
