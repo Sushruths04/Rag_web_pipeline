@@ -477,7 +477,9 @@ def qagen_stage(ctx: StageContext) -> None:
     budget = mem.get("budget") or CostBudget(float(ctx.config.get("max_cost_usd", 5.0)))
     llm = _traced_llm(ctx, "gt", budget)
     answer_llm = _traced_llm(ctx, "answer", budget)
-    score_necessity = bool(ctx.config.get("score_necessity", False))
+    # Live multi-hop pairs get the leave-one-out necessity check that every
+    # imported pair passed (review F2). Local NLI, no API cost.
+    score_necessity = bool(ctx.config.get("score_necessity", True))
 
     pairs_by_doc: dict[str, list] = {}
     obs_by_doc: dict[str, dict] = {}
@@ -499,6 +501,8 @@ def qagen_stage(ctx: StageContext) -> None:
         ctx.progress(i, len(docs), doc_id)
     state["pairs"] = pairs_by_doc
     state["qgen_obs"] = obs_by_doc
+    state["generator"] = {"gt_model": llm.model, "answer_model": answer_llm.model,
+                          "score_necessity": score_necessity}
     _save_state(ctx, state)
     ctx.metric("pairs_generated", total)
     ctx.metric("llm_cost_usd", round(budget.spent, 6))
@@ -538,6 +542,9 @@ def gt_dataset_stage(ctx: StageContext) -> None:
             # prefix test matched empty doc names to everything and attached
             # labels to the wrong edition (review F5).
             from app.doc_identity import match_gt_doc
+            from app.gt_provenance import file_sha256, stamp_imported
+
+            src_sha = file_sha256(src)
 
             doc_map = ctx.config.get("doc_map") or {}
             pairs, unmatched = [], {}
@@ -547,7 +554,7 @@ def gt_dataset_stage(ctx: StageContext) -> None:
                 if target is None:
                     unmatched[pdoc or "<empty>"] = unmatched.get(pdoc or "<empty>", 0) + 1
                     continue
-                pairs.append({**p, "doc_id": target})
+                pairs.append(stamp_imported({**p, "doc_id": target}, src.name, src_sha))
             sp.output = {
                 "pairs_total": len(all_pairs),
                 "pairs_matching_corpus": len(pairs),
@@ -565,8 +572,37 @@ def gt_dataset_stage(ctx: StageContext) -> None:
                 f"GT covers: {gt_docs}"
             )
     else:
+        from app.gt_provenance import live_pair_to_gt
+        from rag_gt.validation.nli_check import GT_CONSISTENCY_THRESHOLD
+
         pairs_by_doc = _require(state, "pairs", "qagen")
-        pairs = [p for doc_pairs in pairs_by_doc.values() for p in doc_pairs]
+        generator = state.get("generator") or {}
+        pairs = [
+            live_pair_to_gt(p, doc_id, i, generator, GT_CONSISTENCY_THRESHOLD)
+            for doc_id, doc_pairs in pairs_by_doc.items()
+            for i, p in enumerate(doc_pairs, 1)
+        ]
+
+    # Frozen tune/holdout split (review F3): the sweep tunes on "tune", the
+    # final eval reports "holdout" only.
+    from app.evaluation.split import DEFAULT_HOLDOUT_FRAC, DEFAULT_SALT, assign_splits
+
+    pairs, split_info = assign_splits(
+        pairs,
+        holdout_frac=float(ctx.config.get("holdout_frac", DEFAULT_HOLDOUT_FRAC)),
+        salt=str(ctx.config.get("split_salt", DEFAULT_SALT)),
+    )
+    if split_info["mode"] != "holdout":
+        ctx.log("warning", f"no holdout split ({split_info['reason']}): the final "
+                "score is measured on the tuning questions and is optimistic")
+    state["split"] = split_info
+    from app.gt_provenance import route_summary
+
+    state["gt_routes"] = route_summary(pairs)
+    for route, n in state["gt_routes"]["by_route"].items():
+        ctx.metric(f"pairs_route_{route}", n)
+    ctx.metric("pairs_tune", split_info["n_tune"])
+    ctx.metric("pairs_holdout", split_info["n_holdout"])
 
     with open(art, "w", encoding="utf-8") as fh:
         for p in pairs:
@@ -734,8 +770,10 @@ def sweep_stage(ctx: StageContext) -> None:
     _bootstrap()
     import random
 
+    from app.evaluation.split import tune_pairs
+
     state = _load_state(ctx)
-    pairs = _require(state, "gt_pairs", "gt_dataset")
+    pairs = tune_pairs(_require(state, "gt_pairs", "gt_dataset"))  # never the holdout
     mem = _eval_mem(ctx)
 
     modes = list(ctx.config.get("sweep_modes", ["bm25", "vector", "hybrid", "hybrid+rerank"]))
@@ -814,10 +852,11 @@ def select_config_stage(ctx: StageContext) -> None:
 
 def final_eval_stage(ctx: StageContext) -> None:
     _bootstrap()
-    from app.evaluation.matching import aggregate
+    from app.evaluation.split import holdout_pairs
 
     state = _load_state(ctx)
-    pairs = _require(state, "gt_pairs", "gt_dataset")
+    pairs = holdout_pairs(_require(state, "gt_pairs", "gt_dataset"))
+    split_info = state.get("split") or {"mode": "no_holdout", "reason": "legacy run"}
     winner = _require(state, "winner", "select_config")
     mem = _eval_mem(ctx)
     span_cap = int(ctx.config.get("eval_span_cap", 300))
@@ -825,8 +864,31 @@ def final_eval_stage(ctx: StageContext) -> None:
     mem["dense"].prime_queries([str(p.get("question", "")) for p in pairs])
     agg, rows = _eval_cell(ctx, mem, pairs, winner["retrieval"], winner["top_k"], span_cap)
 
+    # Evidence-based score beside the lexical one (review F1): numbers must
+    # match and the small local NLI model must entail each gold unit.
+    if ctx.config.get("eval_evidence", True):
+        from app.evaluation.matching import (
+            EVIDENCE_NLI_THRESHOLD, aggregate_evidence, score_pair_evidence,
+        )
+        from rag_gt.validation.nli_check import nli_batch
+
+        thr = float(ctx.config.get("evidence_nli_threshold", EVIDENCE_NLI_THRESHOLD))
+        by_qa = {p.get("qa_id"): p for p in pairs}
+        with ctx.span("processing", "evidence_scoring", input={"threshold": thr}) as sp:
+            for i, row in enumerate(rows):
+                ctx.check_cancel()
+                texts = [mem["bm25"].get_chunk_text(cid) for cid in row["retrieved"]]
+                row.update(score_pair_evidence(by_qa[row["qa_id"]], texts, nli_batch, thr))
+                ctx.progress(i + 1, len(rows), "evidence scoring")
+            agg["evidence"] = {**aggregate_evidence(rows), "nli_threshold": thr}
+            sp.output = agg["evidence"]
+
     results = {
         "winner": winner,
+        "evaluated_on": "holdout" if split_info["mode"] == "holdout" else "all (no holdout)",
+        "split": split_info,
+        # winner's score on the questions it was selected on, for the gap
+        "tune_f1_rw": winner.get("f1_rw"),
         "aggregate": agg,
         "rows": [
             {
@@ -834,6 +896,10 @@ def final_eval_stage(ctx: StageContext) -> None:
                 "recall": round(r["recall"], 4), "precision": round(r["precision"], 4),
                 "precision_rw": round(r["precision_rw"], 4),
                 "hit": r["hit"], "retrieved": r["retrieved"],
+                **({"evidence_recall": round(r["evidence_recall"], 4),
+                    "evidence_hit": r["evidence_hit"],
+                    "evidence_unit_scores": r["evidence_unit_scores"]}
+                   if "evidence_recall" in r else {}),
             }
             for r in rows
         ],
@@ -848,10 +914,14 @@ def final_eval_stage(ctx: StageContext) -> None:
     ctx.metric("final_precision_rw", round(agg["precision_rw"], 4))
     ctx.metric("final_f1", round(agg["f1"], 4))
     ctx.metric("final_f1_rw", round(agg["f1_rw"], 4))
+    if "evidence" in agg:
+        ctx.metric("final_evidence_recall", round(agg["evidence"]["evidence_recall"], 4))
+        ctx.metric("final_evidence_hit_rate", round(agg["evidence"]["evidence_hit_rate"], 4))
     ctx.log(
         "info",
         f"final eval at {winner['config']}: recall={agg['recall']:.3f} "
-        f"precision={agg['precision']:.3f} f1={agg['f1']:.3f} over {agg['n']} pairs",
+        f"precision={agg['precision']:.3f} f1={agg['f1']:.3f} over {agg['n']} "
+        f"{results['evaluated_on']} pairs (tune f1_rw={winner.get('f1_rw')})",
     )
 
 

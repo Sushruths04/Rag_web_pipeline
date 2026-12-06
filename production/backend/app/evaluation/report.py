@@ -35,6 +35,50 @@ details { margin:4px 0; } summary { cursor:pointer; }
 """
 
 
+def _route_banner(gt_pairs: list[dict]) -> str:
+    """Which GT route this report shows (review F2): never leave it implicit."""
+    from app.gt_provenance import route_summary
+
+    summ = route_summary(gt_pairs)
+    parts = []
+    for route, n in sorted(summ["by_route"].items()):
+        ex = next((p["gt_provenance"] for p in gt_pairs
+                   if p.get("gt_provenance", {}).get("route") == route), {})
+        gen = ex.get("generator", {})
+        if route == "imported":
+            who = (f"imported from <code>{_esc(gen.get('source_file', '?'))}</code> "
+                   f"(sha256 {_esc(str(gen.get('source_sha256', ''))[:12])}…, "
+                   f"{_esc(gen.get('pipeline', ''))})")
+        elif route == "live":
+            who = (f"generated live by <code>{_esc(gen.get('gt_model'))}</code> "
+                   f"(answers: <code>{_esc(gen.get('answer_model'))}</code>)")
+        else:
+            who = "no provenance stamp"
+        checks = ", ".join(_esc(c["check"]) for c in ex.get("checks", [])) or "none recorded"
+        parts.append(f"<li><b>{n} {_esc(route)} pairs</b>: {who}. Checks passed: {checks}. "
+                     f"Gate version {_esc(ex.get('gate_version', '-'))}.</li>")
+    return ('<div class="note"><b>Ground-truth source.</b> Imported and live pairs pass '
+            'different checks; each pair carries a <code>gt_provenance</code> stamp.'
+            f'<ul style="margin:6px 0 0 18px">{"".join(parts)}</ul></div>')
+
+
+def _split_note(eval_results: dict) -> str:
+    split = eval_results.get("split") or {}
+    if split.get("mode") == "holdout":
+        return (
+            f'<div class="note">The leaderboard and the winner were chosen on '
+            f'<b>{split["n_tune"]} tuning pairs</b>. The headline numbers above are '
+            f'measured on <b>{split["n_holdout"]} held-out pairs</b> the selection never '
+            f'saw (pairs sharing a gold fact are kept on one side). Winner F1 on the '
+            f'tuning pairs: {eval_results.get("tune_f1_rw")}.</div>'
+        )
+    return (
+        '<div class="note"><b>No holdout:</b> the headline numbers are measured on the '
+        'same pairs the winner was selected on, so they are optimistic '
+        f'({_esc(split.get("reason", "split not available"))}).</div>'
+    )
+
+
 def build_report(
     *,
     run_id: str,
@@ -52,12 +96,15 @@ def build_report(
     cards = "".join(
         f'<div class="card"><div class="v">{_esc(v)}</div><div class="l">{_esc(l)}</div></div>'
         for l, v in [
-            ("pairs evaluated", agg["n"]),
-            ("recall", f"{agg['recall']:.3f}"),
+            ("pairs evaluated", f'{agg["n"]} ({eval_results.get("evaluated_on", "all")})'),
+            ("recall (lexical overlap)", f"{agg['recall']:.3f}"),
+            *([("recall (evidence: numbers + NLI)", f"{agg['evidence']['evidence_recall']:.3f}"),
+               ("full-hit rate (evidence)", f"{agg['evidence']['evidence_hit_rate']:.3f}")]
+              if agg.get("evidence") else []),
             ("precision (rank-weighted)", f"{agg.get('precision_rw', agg['precision']):.3f}"),
             ("F1 (rank-weighted)", f"{agg.get('f1_rw', agg['f1']):.3f}"),
             ("raw precision@k", f"{agg['precision']:.3f}"),
-            ("full-hit rate", f"{agg['hit_rate']:.3f}"),
+            ("full-hit rate (lexical)", f"{agg['hit_rate']:.3f}"),
             ("winning config", winner["config"]),
         ]
     )
@@ -107,6 +154,8 @@ def build_report(
 <div class="sub">run <b>{_esc(run_id)}</b> · corpus: {_esc(', '.join(docs))} · {ts}</div>
 <div class="cards">{cards}</div>
 
+{_route_banner(gt_pairs)}
+{_split_note(eval_results)}
 <h2>Method</h2>
 <div class="note">Every number on this page is computed <b>without an LLM judge</b>:
 a ground-truth evidence unit counts as retrieved when at least 60% of its tokens
@@ -117,7 +166,14 @@ which is what makes the auto-tune leaderboard comparable, reproducible, and free
 Precision is reported <b>rank-weighted</b>: it credits ranking the gold evidence at
 the top instead of demanding every retrieved chunk be gold — a 1-evidence question
 retrieved at rank 1 scores 1.0, not 1/k. The raw precision@k column is kept for
-transparency.</div>
+transparency.
+<br><br><b>Two recall numbers.</b> The 60% token rule is a <b>lexical overlap</b>
+score: it can credit a chunk that contradicts the evidence, because negations and
+changed numbers share most tokens. The <b>evidence</b> recall keeps only chunks where
+every number in the evidence unit also appears, and a local NLI model
+(cross-encoder/nli-deberta-v3-base) judges that the best-matching sentences entail
+the unit. The leaderboard ranks configurations by the free lexical score; the
+evidence score is computed for the selected configuration on the held-out pairs.</div>
 
 <h2>Per-hop breakdown</h2>
 <table><tr><th>hop type</th><th>n</th><th>recall</th><th>precision_rw</th><th>raw precision</th><th>full-hit</th></tr>{hop_rows}</table>

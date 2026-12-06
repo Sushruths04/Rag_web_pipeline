@@ -35,3 +35,17 @@ Before the model pinning, the same runs gave 6 engine failures (torch 2.12 on 3.
 After item 2: engine **801 passed, 4 skipped**; backend **69 passed** (`scripts/test_all.sh`).
 
 Note: 741a859 was committed with 4 failing engine tests (the shell pipeline hid the pytest exit code). 89b4a77 fixed them. From now on `scripts/test_all.sh` (set -euo pipefail) gates every commit.
+
+## Item 3: evaluation integrity (branch wp4-eval-integrity, 2026-12-06)
+
+| Finding | Commit | What changed | New tests |
+|---|---|---|---|
+| F3 holdout | d72f7b6 | Frozen tune/holdout split (30%, salted hash; pairs sharing a gold fact stay together). Sweep tunes on `tune`; final eval scores `holdout` only and records the winner's tune F1 for the gap. Fewer than 10 pairs → labelled "no holdout, optimistic" | 7 unit + E2E |
+| F1 evidence score | 6aa94bb | Evidence recall beside lexical: numbers must match + local NLI entailment of each gold unit by its best sentence window. Report labels "recall (lexical overlap)" vs "recall (evidence)". Sweep still ranks by the free lexical score | 6 unit + E2E |
+| F2 provenance | b36b345 | Every pair carries `gt_provenance` (route, generator, checks, gate version). Live pairs converted to the imported schema (they were scored against the answer text before). Live necessity check on by default. Report banner shows the GT source | 5 unit + E2E |
+
+Also 3b28da9: `scripts/test_all.sh` works from any checkout. A background monitor reruns it on a clean worktree for every new commit.
+
+After item 3: engine **801 passed, 4 skipped**; backend **87 passed**.
+
+Open: no end-to-end test of the live route yet. Item 5 (recorded live run, replayed offline) adds it.
