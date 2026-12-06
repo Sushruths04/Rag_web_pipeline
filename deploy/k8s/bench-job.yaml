@@ -1,0 +1,24 @@
+# One-off benchmark against the in-cluster vLLM. Needs an image with this repo
+# and its venv (the GRAFT web image); REPLACE_WITH_GRAFT_IMAGE is a placeholder.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: graft-bench
+  namespace: graft
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: 3600
+  template:
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: bench
+          image: REPLACE_WITH_GRAFT_IMAGE
+          workingDir: /app
+          command: ["python", "scripts/bench_llm.py",
+                    "--base-url", "http://vllm:8000/v1",
+                    "--model", "cyankiwi/Qwen3-30B-A3B-Instruct-2507-AWQ-4bit",
+                    "--concurrency", "16", "32", "64", "128",
+                    "--requests", "256"]
+          resources:
+            requests: {cpu: "2", memory: 4Gi}
