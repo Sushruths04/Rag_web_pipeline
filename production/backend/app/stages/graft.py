@@ -504,15 +504,26 @@ def gt_dataset_stage(ctx: StageContext) -> None:
         with ctx.span("processing", "import_gt", input={"path": str(src)}) as sp:
             data = json.loads(src.read_text(encoding="utf-8"))
             all_pairs = data["pairs"] if isinstance(data, dict) and "pairs" in data else data
-            # keep only pairs whose source doc matches an uploaded PDF, so the
-            # eval track scores retrieval over a corpus that actually contains
-            # the evidence
-            def _matches(pair_doc: str) -> bool:
-                base = pair_doc[:-5] if pair_doc.endswith("_full") else pair_doc
-                return any(u.startswith(base) or base.startswith(u) for u in uploaded)
+            # Keep only pairs whose source doc is EXACTLY an uploaded PDF
+            # (optionally via an explicit config doc_map). The old two-way
+            # prefix test matched empty doc names to everything and attached
+            # labels to the wrong edition (review F5).
+            from app.doc_identity import match_gt_doc
 
-            pairs = [p for p in all_pairs if _matches(str(p.get("doc", "")))]
-            sp.output = {"pairs_total": len(all_pairs), "pairs_matching_corpus": len(pairs)}
+            doc_map = ctx.config.get("doc_map") or {}
+            pairs, unmatched = [], {}
+            for p in all_pairs:
+                pdoc = str(p.get("doc", ""))
+                target = match_gt_doc(pdoc, uploaded, doc_map)
+                if target is None:
+                    unmatched[pdoc or "<empty>"] = unmatched.get(pdoc or "<empty>", 0) + 1
+                    continue
+                pairs.append({**p, "doc_id": target})
+            sp.output = {
+                "pairs_total": len(all_pairs),
+                "pairs_matching_corpus": len(pairs),
+                "unmatched_by_doc": unmatched,
+            }
         ctx.log(
             "info",
             f"imported {len(pairs)}/{len(all_pairs)} verified GT pairs from "
