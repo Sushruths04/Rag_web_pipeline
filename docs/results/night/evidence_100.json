@@ -1,0 +1,22 @@
+{
+ "run_dir": "docs/results/raw/night/s100/runs/03cec10aec2a",
+ "n": 709,
+ "winner": "hybrid+rerank@3",
+ "lexical_recall": 0.9591,
+ "evidence_recall_v1": 0.9309,
+ "evidence_v2": {
+  "n": 709,
+  "evidence_recall": 0.9308885754583921,
+  "evidence_hit_rate": 0.923836389280677,
+  "lexical_minus_evidence_recall": 0.028208744710860368,
+  "numeric_blocked": 36,
+  "verbatim_units": 670,
+  "nli_calls": 123,
+  "metric_version": "v2"
+ },
+ "by_hop_v2": {
+  "single": 0.9394,
+  "multi": 0.75
+ },
+ "still_lexical_only": 18
+}
