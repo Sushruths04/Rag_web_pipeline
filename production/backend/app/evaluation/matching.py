@@ -125,3 +125,92 @@ def pick_winner(rows: list[dict]) -> dict:
     """Leaderboard winner: highest f1_rw; on ties the smaller top_k wins
     (same tie direction as the old ``(f1, -top_k)`` key)."""
     return max(rows, key=lambda r: (r["f1_rw"], -r["top_k"]))
+
+
+# -- evidence-based scoring (review F1) -------------------------------------
+#
+# The lexical rule above credits a unit when 60% of its tokens appear in a
+# chunk. That also credits text that CONTRADICTS the unit ("the load is 98 N"
+# vs "the load is not 49 N" share most tokens). The evidence score keeps the
+# lexical rule as a cheap candidate filter and then requires (a) every number
+# in the unit to appear in the chunk and (b) NLI entailment of the unit by the
+# best-matching sentence window of the chunk. It is reported beside the
+# lexical score; the lexical score stays the sweep's selection metric because
+# it is free, and is labelled "lexical overlap" wherever it is shown.
+
+EVIDENCE_NLI_THRESHOLD = 0.5
+_NUM_RE = re.compile(r"\d+(?:[.,]\d+)?")
+_SENT_RE = re.compile(r"(?<=[.!?;:])\s+|\n+")
+
+
+def _numbers(text: str) -> set[str]:
+    return {n.replace(",", ".") for n in _NUM_RE.findall(text)}
+
+
+def numbers_consistent(unit_text: str, chunk_text: str) -> bool:
+    """Every number stated in the unit also appears in the chunk."""
+    return _numbers(unit_text) <= _numbers(chunk_text)
+
+
+def best_window(unit_text: str, chunk_text: str, max_sents: int = 3) -> str:
+    """Contiguous window of <= max_sents sentences with the most unit tokens.
+
+    NLI models see ~512 tokens; scoring a whole long chunk would silently
+    truncate the part that holds the evidence.
+    """
+    sents = [s for s in _SENT_RE.split(chunk_text) if s.strip()]
+    if len(sents) <= max_sents:
+        return chunk_text
+    unit_tokens = set(tokenize(unit_text))
+    best, best_cov = chunk_text[:2000], -1
+    for i in range(len(sents)):
+        win = " ".join(sents[i : i + max_sents])
+        cov = len(unit_tokens & set(tokenize(win)))
+        if cov > best_cov:
+            best, best_cov = win, cov
+    return best
+
+
+def score_pair_evidence(
+    pair: dict,
+    retrieved_texts: list[str],
+    nli_batch_fn,
+    threshold: float = EVIDENCE_NLI_THRESHOLD,
+) -> dict:
+    """Evidence recall for one pair. ``nli_batch_fn(list[(premise, hyp)]) -> list[float]``."""
+    units = _gold_units(pair)
+    jobs: list[tuple[int, str, str]] = []  # (unit idx, premise, hypothesis)
+    numeric_blocked = 0
+    for ui, u in enumerate(units):
+        for c in retrieved_texts:
+            if not unit_hit(u, [c]):
+                continue
+            if not numbers_consistent(u, c):
+                numeric_blocked += 1
+                continue
+            jobs.append((ui, best_window(u, c), u))
+    scores = nli_batch_fn([(p, h) for _, p, h in jobs]) if jobs else []
+    best = [0.0] * len(units)
+    for (ui, _, _), s in zip(jobs, scores):
+        best[ui] = max(best[ui], float(s))
+    supported = [b >= threshold for b in best]
+    return {
+        "evidence_recall": sum(supported) / len(units) if units else 0.0,
+        "evidence_hit": bool(units) and all(supported),
+        "evidence_unit_scores": [round(b, 3) for b in best],
+        "numeric_blocked": numeric_blocked,
+        "nli_calls": len(jobs),
+    }
+
+
+def aggregate_evidence(rows: list[dict]) -> dict:
+    ev = [r for r in rows if "evidence_recall" in r]
+    return {
+        "n": len(ev),
+        "evidence_recall": _mean([r["evidence_recall"] for r in ev]),
+        "evidence_hit_rate": _mean([1.0 if r["evidence_hit"] else 0.0 for r in ev]),
+        # how much of the lexical credit the evidence check withdrew
+        "lexical_minus_evidence_recall": _mean([r["recall"] - r["evidence_recall"] for r in ev]),
+        "numeric_blocked": sum(r.get("numeric_blocked", 0) for r in ev),
+        "nli_calls": sum(r.get("nli_calls", 0) for r in ev),
+    }

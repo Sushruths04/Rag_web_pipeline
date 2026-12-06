@@ -269,6 +269,11 @@ def test_full_graft_import_mode_end_to_end(mgr: RunManager):
     assert ev["aggregate"]["n"] == len(hold_ids)
     assert {r["qa_id"] for r in ev["rows"]} == hold_ids  # no tuning question scored
     assert ev["aggregate"]["recall"] > 0.3  # sanity: retrieval finds evidence
+    # evidence score beside lexical (review F1); cannot exceed lexical recall
+    evd = ev["aggregate"]["evidence"]
+    assert evd["n"] == len(hold_ids)
+    assert 0.0 <= evd["evidence_recall"] <= ev["aggregate"]["recall"] + 1e-9
+    assert "evidence_recall" in ev["rows"][0]
 
     # retrieval spans with per-candidate verdicts (Opik drill-down)
     rspans = mgr.store.list_spans(run_id, type="retrieval")
@@ -284,6 +289,7 @@ def test_full_graft_import_mode_end_to_end(mgr: RunManager):
     hold_q = next(p["question"] for p in pairs if p["split"] == "holdout")
     assert hold_q[:40] in report
     assert "held-out pairs" in report
+    assert "recall (lexical overlap)" in report and "recall (evidence" in report
 
 
 def test_graft_fails_cleanly_without_uploads(mgr: RunManager):
