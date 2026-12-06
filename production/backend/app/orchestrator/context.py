@@ -4,6 +4,8 @@ as queue messages, so stage code never touches the DB or the websocket.
 """
 from __future__ import annotations
 
+import threading
+
 import time
 import uuid
 from contextlib import contextmanager
@@ -107,10 +109,12 @@ class StageContext:
         self._put = put
         self._cancel = cancel
         self.counters: dict[str, float] = {}
+        self._counter_lock = threading.Lock()
 
     def count(self, name: str, amount: float = 1) -> None:
         """Accumulate a per-stage counter (WP2a); the runner reports it."""
-        self.counters[name] = self.counters.get(name, 0) + amount
+        with self._counter_lock:  # stages call LLMs from worker threads
+            self.counters[name] = self.counters.get(name, 0) + amount
 
     # -- events --------------------------------------------------------------
 
