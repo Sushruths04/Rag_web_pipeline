@@ -83,6 +83,37 @@ _NLI_EDGE_THRESHOLD = float(
     _cfg.get("v16", {}).get("tf_sfg", {}).get("nli_edge_threshold", 0.55)
 )
 _CACHE_VERSION = os.getenv("TFSFG_CACHE_VERSION", "v17-no-fabrication-contract")
+
+# Review F4: the persistent edge cache must be keyed by the REAL model and the
+# prompt that produced the decision. Web runs wrap the LLM in TracedLLM, which
+# used to hide `.model`, so every model shared the key "unknown" and an A/B run
+# silently reused the other model's edge decisions. Parse failures were also
+# cached as "no edge", turning a transient formatting glitch into a permanent
+# negative. Counters below let callers tell those cases apart.
+EDGE_STATS: Dict[str, int] = {
+    "llm_calls": 0, "cache_hits": 0, "parse_failures": 0,
+    "rejected": 0, "accepted": 0, "uncached_unknown_model": 0,
+}
+_STATS_LOCK = threading.Lock()
+
+
+def _bump(name: str) -> None:
+    with _STATS_LOCK:
+        EDGE_STATS[name] = EDGE_STATS.get(name, 0) + 1
+
+
+def reset_edge_stats() -> None:
+    with _STATS_LOCK:
+        for k in EDGE_STATS:
+            EDGE_STATS[k] = 0
+
+
+def _resolve_model(llm) -> Optional[str]:
+    """The adapter's real model id, or None when it cannot be determined."""
+    model = getattr(llm, "model", None)
+    if not model or str(model).strip().lower() in {"unknown", "none"}:
+        return None
+    return str(model)
 _QUOTE_STOPWORDS = {
     "about", "after", "also", "because", "before", "between", "from", "have",
     "into", "more", "most", "only", "other", "same", "some", "such", "than",
@@ -108,6 +139,13 @@ def _get_conn() -> sqlite3.Connection:
     return conn
 
 
+def _prompt_fingerprint() -> str:
+    """Hash of the classification prompt + relation vocabulary (cache invalidation)."""
+    return hashlib.sha256(
+        (_EDGE_CLASSIFY_PROMPT + "\n" + _RELATION_TYPES_STR).encode("utf-8")
+    ).hexdigest()[:16]
+
+
 def _cache_key(
     fact_a: Fact,
     fact_b: Fact,
@@ -126,6 +164,7 @@ def _cache_key(
         {
             "cache_version": _CACHE_VERSION,
             "model": model,
+            "prompt_sha": _prompt_fingerprint(),
             "nli_threshold": round(float(nli_threshold), 4),
             "canonicalize_edges": bool(canonicalize_edges),
             "allow_low_nli_with_quote": bool(allow_low_nli_with_quote),
@@ -330,7 +369,15 @@ def classify_edge(
     generation without a lock — callers pass `[0]` and the counter increments
     in place.
     """
-    model_name = getattr(llm, "model", "unknown")
+    resolved = _resolve_model(llm)
+    use_cache = resolved is not None
+    if not use_cache:
+        _bump("uncached_unknown_model")
+        logger.warning(
+            f"[EdgeClassifier] {type(llm).__name__} exposes no model id; "
+            "persistent edge cache disabled for this call"
+        )
+    model_name = resolved or "unknown"
     conn = _get_conn()
     key = _cache_key(
         fact_a,
@@ -347,6 +394,11 @@ def classify_edge(
         contribution_own_threshold,
     )
 
+    def _store(result: dict) -> None:
+        _bump("accepted" if result.get("accepted") else "rejected")
+        if use_cache:
+            _set_cached(conn, key, result)
+
     _MAX_FACT_CHARS = 450
     text_a = _fact_text(fact_a)[:_MAX_FACT_CHARS]
     text_b = _fact_text(fact_b)[:_MAX_FACT_CHARS]
@@ -359,8 +411,9 @@ def classify_edge(
         relation_types=_RELATION_TYPES_STR,
     )
 
-    cached = _get_cached(conn, key)
+    cached = _get_cached(conn, key) if use_cache else None
     if cached is not None:
+        _bump("cache_hits")
         tracker = getattr(llm, "_tracker", None)
         if tracker is not None:
             from rag_gt.observability.cost_tracker import CostEvent
@@ -387,6 +440,7 @@ def classify_edge(
             return EdgeRecord(**data)
         return None
 
+    _bump("llm_calls")
     try:
         raw = llm.generate(prompt, temperature=0.0, max_tokens=1536)
     except APIError:
@@ -400,19 +454,21 @@ def classify_edge(
         parsed = json.loads(repair_json(_extract_json(raw)))
     except Exception as e:
         logger.debug(f"[EdgeClassifier] LLM/parse error for ({fact_a.fact_id}, {fact_b.fact_id}): {e}")
-        _set_cached(conn, key, {"accepted": False, "reason": "parse_error"})
+        _bump("parse_failures")  # transient: do NOT cache as a negative edge
         return None
 
     if isinstance(parsed, list):
         # LLM wrapped the object in an array; unwrap if possible
         parsed = parsed[0] if parsed and isinstance(parsed[0], dict) else {}
-    if not isinstance(parsed, dict):
-        _set_cached(conn, key, {"accepted": False, "reason": "parse_error_not_dict"})
+    if not isinstance(parsed, dict) or "relation_type" not in parsed:
+        # json_repair turns garbage into [] / {}; a reply without the required
+        # field is a formatting failure, not a "no relation" verdict.
+        _bump("parse_failures")
         return None
 
     raw_relation_type = str(parsed.get("relation_type", "")).strip().lower()
     if raw_relation_type in {"", "none", "no_relation", "no relation", "n/a"}:
-        _set_cached(conn, key, {"accepted": False, "reason": "none_relation"})
+        _store({"accepted": False, "reason": "none_relation"})
         return None
     relation_type = (
         canonicalize_label(raw_relation_type, canonical_map)
@@ -421,14 +477,12 @@ def classify_edge(
     )
     if canonicalize_edges:
         if relation_type == CANONICAL_UNKNOWN:
-            _set_cached(
-                conn,
-                key,
+            _store(
                 {"accepted": False, "reason": f"unknown_type:{raw_relation_type}"},
             )
             return None
     elif relation_type not in RELATION_TYPES:
-        _set_cached(conn, key, {"accepted": False, "reason": f"unknown_type:{relation_type}"})
+        _store({"accepted": False, "reason": f"unknown_type:{relation_type}"})
         return None
 
     bridging_fact_id = str(parsed.get("bridging_fact_id", "")).strip()
@@ -439,17 +493,17 @@ def classify_edge(
     question_seed = str(parsed.get("question_seed", "")).strip()
 
     if not relation_claim:
-        _set_cached(conn, key, {"accepted": False, "reason": "empty_relation_claim"})
+        _store({"accepted": False, "reason": "empty_relation_claim"})
         return None
     if _is_generic_relation_claim(relation_claim):
-        _set_cached(conn, key, {"accepted": False, "reason": "generic_relation_claim"})
+        _store({"accepted": False, "reason": "generic_relation_claim"})
         return None
     if answer_contribution_enabled:
         if not source_contribution or not destination_contribution:
-            _set_cached(conn, key, {"accepted": False, "reason": "missing_answer_contribution"})
+            _store({"accepted": False, "reason": "missing_answer_contribution"})
             return None
         if _normalized_clause(source_contribution) == _normalized_clause(destination_contribution):
-            _set_cached(conn, key, {"accepted": False, "reason": "duplicate_answer_contribution"})
+            _store({"accepted": False, "reason": "duplicate_answer_contribution"})
             return None
 
     # Python verification: bridging_quote must be a verbatim substring.
@@ -466,7 +520,7 @@ def classify_edge(
             bridging_fact_id = fact_b.fact_id
             bridging_text = text_b
         else:
-            _set_cached(conn, key, {"accepted": False, "reason": "invalid_bridging_fact_id"})
+            _store({"accepted": False, "reason": "invalid_bridging_fact_id"})
             return None
 
     if bridging_quote and bridging_quote not in bridging_text:
@@ -477,7 +531,7 @@ def classify_edge(
         bridging_quote = _best_verbatim_quote(bridging_text, relation_claim)
 
     if not bridging_quote:
-        _set_cached(conn, key, {"accepted": False, "reason": "bridging_quote_not_found"})
+        _store({"accepted": False, "reason": "bridging_quote_not_found"})
         return None
 
     # NLI verification: joint context must entail relation_claim.
@@ -485,9 +539,7 @@ def classify_edge(
     nli_score = nli_entailment(premise, relation_claim)
     if nli_score < nli_threshold:
         if not (allow_low_nli_with_quote and bridging_quote and nli_score >= low_nli_floor):
-            _set_cached(
-                conn,
-                key,
+            _store(
                 {
                     "accepted": False,
                     "reason": f"nli_below_threshold:{nli_score:.3f}",
@@ -513,10 +565,8 @@ def classify_edge(
         and max(single_src_score, single_dst_score) >= edge_single_fact_threshold
         and joint_only_margin <= edge_min_joint_only_margin
     ):
-        _set_cached(
-            conn,
-            key,
-            {
+        _store(
+                {
                 "accepted": False,
                 "reason": f"edge_entailed_by_single_fact:{joint_only_margin:.3f}",
                 "relation_type": relation_type,
@@ -540,9 +590,7 @@ def classify_edge(
         source_contribution_score = nli_entailment(text_a, source_contribution)
         destination_contribution_score = nli_entailment(text_b, destination_contribution)
         if min(source_contribution_score, destination_contribution_score) < contribution_own_threshold:
-            _set_cached(
-                conn,
-                key,
+            _store(
                 {
                     "accepted": False,
                     "reason": "unsupported_answer_contribution",
@@ -601,7 +649,7 @@ def classify_edge(
         question_seed=question_seed,
         question_seed_score=question_seed_score,
     )
-    _set_cached(conn, key, {"accepted": True, **record.to_dict()})
+    _store({"accepted": True, **record.to_dict()})
     return record
 
 

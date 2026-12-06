@@ -288,6 +288,19 @@ class LivePricingRequired(RuntimeError):
 class TracedLLM:
     """Wraps the rag_gt `LLM` protocol; one `llm` span per generate() call."""
 
+    @property
+    def model(self) -> str | None:
+        """The wrapped adapter's model id. Caches key on it (review F4): hiding
+        it made every model share the edge-cache key "unknown"."""
+        return getattr(self._inner, "model", None)
+
+    def __getattr__(self, name: str) -> Any:
+        # Delegate adapter attributes the engine probes for (e.g. _tracker),
+        # without shadowing this wrapper's own fields.
+        if name.startswith("__") or name in {"_inner", "_ctx", "_role", "_budget"}:
+            raise AttributeError(name)
+        return getattr(self._inner, name)
+
     def __init__(self, inner: Any, ctx: StageContext, role: str, budget: CostBudget) -> None:
         self._inner = inner
         self._ctx = ctx
