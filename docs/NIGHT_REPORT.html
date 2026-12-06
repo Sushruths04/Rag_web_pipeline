@@ -1,0 +1,150 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GRAFT night validation</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Red+Hat+Display:wght@500;800&family=Red+Hat+Text:wght@400;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE work: a validation report read by the team in the morning
+   IDEA a weather chart of retrieval quality: cells coloured by score, two sources side by side
+   PICTURE grid of 12 retrieval setups, GRAFT's own score vs the independent benchmark, same colour scale
+   COLOUR navy #0b1433 ground in both themes, scale #3b4fd8 > #4fc1c6 > #f7e463 > #e8452c, white ink
+   TYPE Red Hat Display 800 for titles and figures + Red Hat Text
+   LAYOUT laptop: finding + figures across the top, the grid full width beneath; phone: stacked, grid scrolls */
+:root{color-scheme:dark;--bg:#0b1433;--ink:#eef1ff;--mute:#a9b3d9;--line:#26325e;--panel:#111c44;--c1:#3b4fd8;--c2:#4fc1c6;--c3:#f7e463;--c4:#e8452c}
+:root[data-theme=light],:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:72px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Red Hat Text",system-ui,sans-serif;overflow-x:clip}
+.band{padding-block:clamp(28px,4vw,56px);padding-inline:max(5vw,16px)}
+.wrap{max-width:1240px;margin:0 auto}
+h1,h2,.big{font-family:"Red Hat Display",system-ui,sans-serif;letter-spacing:-.02em;line-height:1.05}
+h1{font-size:clamp(32px,4.4vw,50px);font-weight:800;margin:0 0 14px;text-wrap:balance;max-width:20em}
+h2{font-size:clamp(24px,2.6vw,32px);font-weight:800;margin:0 0 12px;text-wrap:balance}
+p{margin:0 0 12px;max-width:68ch}
+.lead{font-size:17px;color:var(--mute)}
+.meta{font-size:14px;color:var(--mute);margin-top:6px}
+.figs{display:grid;grid-template-columns:repeat(auto-fit,minmax(11em,1fr));gap:12px;margin-top:22px}
+.fg{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px 16px}
+.big{font-size:clamp(28px,3.2vw,40px);font-weight:800;white-space:nowrap}
+.fg span{display:block;font-size:14px;color:var(--mute)}
+.nav{display:flex;gap:18px;flex-wrap:wrap;font-size:14px;border-block:1px solid var(--line);padding-block:10px}
+.nav a{color:var(--ink);text-decoration:none;border-bottom:1px solid var(--c2)}
+@media(min-width:900px){.nav{position:sticky;top:0;background:var(--bg);z-index:2}}
+.grid{display:grid;grid-template-columns:minmax(8em,auto) repeat(3,minmax(0,1fr)) 1.2em repeat(3,minmax(0,1fr));gap:4px;margin-top:18px}
+.cell{border-radius:6px;padding:12px 6px;text-align:center;font:600 15px "Red Hat Text",sans-serif;color:#0b1433;font-variant-numeric:tabular-nums;position:relative}
+.cell.win{outline:3px solid #fff;outline-offset:-3px}
+.hd{font-size:13px;color:var(--mute);text-align:center;align-self:end;padding-bottom:4px}
+.rl{font-size:15px;align-self:center;white-space:nowrap}
+.grp{grid-column:span 3;text-align:center;font-weight:600;font-size:15px;border-bottom:1px solid var(--line);padding-bottom:4px}
+.legend{display:flex;align-items:center;gap:10px;font-size:13px;color:var(--mute);margin-top:14px;flex-wrap:wrap}
+.legend i{display:block;height:10px;width:min(320px,60vw);border-radius:5px;background:linear-gradient(90deg,var(--c1),var(--c2),var(--c3),var(--c4))}
+.two{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr));gap:28px}
+.bars .row{display:grid;grid-template-columns:minmax(9em,13em) minmax(0,1fr) 3.6em;gap:10px;align-items:center;margin:7px 0;font-size:15px}
+.track{height:14px;background:var(--line);border-radius:7px;overflow:hidden}
+.track b{display:block;height:100%;border-radius:7px}
+.v{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+table{border-collapse:collapse;width:100%;font-size:15px}
+th,td{padding:8px 10px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
+th{color:var(--mute);font-weight:600;font-size:14px}
+td.n,th.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.scroll{overflow-x:auto}
+.note{font-size:14px;color:var(--mute)}
+code{font-size:14px;overflow-wrap:anywhere;color:var(--c3)}
+footer{font-size:14px;color:var(--mute)}
+@media(max-width:600px){table{font-size:13px}th,td{padding:6px 4px}.cell{padding:10px 2px;font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px}.stack td{display:flex;justify-content:space-between;gap:12px;border:0;padding:3px 0}.stack td::before{content:attr(data-l);color:var(--mute)}.bars .row{grid-template-columns:minmax(7em,9em) minmax(0,1fr) 3.2em}}
+</style>
+</head>
+<body>
+<header class="band"><div class="wrap">
+<h1>GRAFT picks the same retrieval method as an independent benchmark, at 50 and 100 papers</h1>
+<p class="lead">An overnight validation on Open RAG Bench (arXiv papers with human/LLM-written questions). Every number comes from a run that finished on 2026-12-06. The LLM was Qwen3.8-27B on the free RWTH API (real cost $0); small models ran on a laptop GPU.</p>
+<div class="figs" id="figs"></div>
+</div></header>
+
+<nav class="band" style="padding-block:0"><div class="wrap nav">
+<a href="#agree">Agreement</a><a href="#scale">50 vs 100 PDFs</a><a href="#gt">Our GT vs theirs</a><a href="#fixes">Fixes</a><a href="#hw">Hardware</a><a href="#next">Next</a>
+</div></nav>
+
+<section class="band" id="agree"><div class="wrap">
+<h2>Both sources rank hybrid + reranker first and vector last, at every k</h2>
+<p>Left: GRAFT's own score (f1_rw) on its generated ground truth. Right: how often the same setup found the benchmark's gold section, on 618 independent questions (100 papers). Same colour scale for both. The white frame marks GRAFT's pick.</p>
+<div class="scroll"><div class="grid" id="grid"></div></div>
+<div class="legend"><span>0.65</span><i></i><span>1.00</span></div>
+<p class="note" style="margin-top:12px">Kendall tau over all 12 setups: 0.75 (GRAFT recall vs benchmark section hit) and 0.82 (vs MRR) at 100 papers; 0.82 and 0.85 at 50. The two sources differ on k: GRAFT's f1_rw penalises extra context and picks top-3, while hit rate always rewards more context. GRAFT's pick is 0.006 MRR below the best at 50 papers.</p>
+</div></section>
+
+<section class="band" id="scale" style="background:var(--panel)"><div class="wrap">
+<h2>Doubling the corpus roughly doubled the cost and left quality almost unchanged</h2>
+<div class="scroll"><table class="stack" id="scaleT"></table></div>
+<p class="note" style="margin-top:12px">The 50-PDF run took extraction from cache; in the 100-PDF run, 50 papers ran cold. At ~1.3 requests/s on the API, 1,000 PDFs would take about 1.5–2 days, which is what the A100 is for.</p>
+</div></section>
+
+<section class="band" id="gt"><div class="wrap">
+<h2>A different model never judged one of our 160 sampled pairs wrong; it judged 12 of 160 benchmark pairs wrong</h2>
+<div class="two">
+<div class="bars" id="judge"></div>
+<div><div class="scroll"><table class="stack" id="gtT"></table></div></div>
+</div>
+<p class="note" style="margin-top:14px">Judge: Mistral-Small-3.2-24B via RWTH, blind, on 60 + 100 random pairs per set; at 100 pairs, correct 100 vs 93 is significant (Fisher exact p = 0.014). The NLI grounding gap (98% vs 38%) is partly built in: our generator gates on the same NLI model, and 62% of benchmark answers are abstractive. Weaker on our side: 77% of questions start with "what", 4% are multi-hop, and nothing is asked about figures.</p>
+</div></section>
+
+<section class="band" id="fixes" style="background:var(--panel)"><div class="wrap">
+<h2>Six problems surfaced at scale; all fixed with tests, no gate loosened</h2>
+<div class="scroll"><table class="stack" id="fixT"></table></div>
+<p class="note" style="margin-top:12px">Branch <code>wp8-night-scale</code>. Tests: engine 840 passed / 4 skipped, backend 122 passed.</p>
+</div></section>
+
+<section class="band" id="hw"><div class="wrap">
+<h2>One Volta GPU runs the NLI gate 4–5× faster than the laptop and 30× faster than CPU</h2>
+<div class="two">
+<div class="bars" id="hwBars"></div>
+<div>
+<p>Items per second, NLI DeBERTa-v3-base. Docling with tables: 4.2 pages/s on a GV100 and 3.8 on a V100, against 0.73 on CPU; 1,000 PDFs would take about 1 h on one GPU instead of 6 h.</p>
+<p>API ceiling (real GRAFT prompt mix, 32 requests per level): 0.46 req/s at concurrency 2, 1.14 at 8, 1.31 at 16, 0 errors at every level. Fact-extraction prompts take about 16 s each.</p>
+<p class="note">Both cluster pods were deleted after their runs; no API key ever went to the cluster.</p>
+</div>
+</div>
+</div></section>
+
+<section class="band" id="next" style="background:var(--panel)"><div class="wrap">
+<h2>Next</h2>
+<p>1. Steer question generation toward how/why and multi-hop questions, then repeat the comparison. 2. Add a scientific-paper document type (43/50 arXiv papers were typed NARRATIVE). 3. Questions on figures are out of scope today. 4. On the A100: self-hosted vLLM, rerun 100 PDFs, then 1,000.</p>
+<footer>Full text with method and reproduction commands: <code>docs/NIGHT_REPORT.md</code>. Raw results: <code>docs/results/night/</code>.</footer>
+</div></section>
+
+<script>
+{
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const figs=[["1,224 → 2,330","QA pairs from 50 → 100 papers"],["0","failed stages and LLM errors"],["0.959","held-out recall, 100 papers"],["0 / 160","our pairs judged wrong (benchmark: 12 / 160)"],["20×","tighter evidence: 166 characters + page, against whole sections"]];
+document.getElementById("figs").innerHTML=figs.map(([b,s])=>`<div class="fg"><div class="big">${esc(b)}</div><span>${esc(s)}</span></div>`).join("");
+
+const methods=["bm25","vector","hybrid","hybrid+rerank"],ks=[3,5,10];
+const graft={"bm25":[.8987,.9016,.8936],"vector":[.6722,.7008,.7165],"hybrid":[.8479,.8582,.8593],"hybrid+rerank":[.9438,.9421,.9302]};
+const bench={"bm25":[.911,.9353,.9628],"vector":[.8641,.9078,.9531],"hybrid":[.9142,.9498,.9725],"hybrid+rerank":[.9498,.966,.9806]};
+const stops=[[0,[59,79,216]],[.4,[79,193,198]],[.75,[247,228,99]],[1,[232,69,44]]];
+const col=v=>{const t=Math.max(0,Math.min(1,(v-.65)/.35));for(let i=1;i<stops.length;i++){if(t<=stops[i][0]){const[a,ca]=stops[i-1],[b,cb]=stops[i],f=(t-a)/(b-a);return`rgb(${ca.map((x,j)=>Math.round(x+(cb[j]-x)*f)).join(",")})`}}return"rgb(232,69,44)"};
+let g=`<div></div><div class="grp">GRAFT f1_rw</div><div></div><div class="grp">Benchmark section hit</div><div class="hd"></div>${ks.map(k=>`<div class="hd">top-${k}</div>`).join("")}<div></div>${ks.map(k=>`<div class="hd">top-${k}</div>`).join("")}`;
+for(const m of methods){g+=`<div class="rl">${esc(m)}</div>`+graft[m].map((v,i)=>`<div class="cell${m==="hybrid+rerank"&&i===0?" win":""}" style="background:${col(v)}">${v.toFixed(3)}</div>`).join("")+"<div></div>"+bench[m].map(v=>`<div class="cell" style="background:${col(v)}">${v.toFixed(3)}</div>`).join("")}
+document.getElementById("grid").innerHTML=g;
+
+const scale=[["Wall time","25 min (warm)","78 min (half cold)"],["LLM calls / errors","6,868 / 0","17,996 / 0"],["Calls per page","9.0","11.4"],["Cost, real / assumed at $1 / $3 per M tokens","$0 / $5.19","$0 / $15.28"],["QA pairs (tune / held-out)","1,224 (861 / 363)","2,330 (1,621 / 709)"],["Pairs per paper","24.5","23.3 (hard negatives 22.8)"],["Question generation time","503 s","1,215 s (2.4×)"],["Held-out recall / f1_rw","0.972 / 0.955","0.959 / 0.945"],["Held-out evidence recall (v2)","0.941","0.931"],["Docling failures","not counted","0"]];
+document.getElementById("scaleT").innerHTML=`<thead><tr><th></th><th class="n">50 PDFs, 760 pages</th><th class="n">100 PDFs, 1,580 pages</th></tr></thead><tbody>`+scale.map(r=>`<tr><td data-l="">${esc(r[0])}</td><td class="n" data-l="50 PDFs">${esc(r[1])}</td><td class="n" data-l="100 PDFs">${esc(r[2])}</td></tr>`).join("")+"</tbody>";
+
+const judge=[["Correct, ours",100,"var(--c2)"],["Correct, benchmark",93,"var(--c1)"],["Answerable, ours",100,"var(--c2)"],["Answerable, benchmark",95,"var(--c1)"],["Quality 4.32 / 5, ours",86.4,"var(--c2)"],["Quality 4.05 / 5, benchmark",81,"var(--c1)"]];
+document.getElementById("judge").innerHTML=`<p class="note">Blind judge, 100 random pairs each (100 papers)</p>`+judge.map(([l,v,c])=>`<div class="row"><span>${esc(l)}</span><div class="track"><b style="width:${v}%;background:${c}"></b></div><span class="v">${l.startsWith("Quality")?(v/20).toFixed(2):v+"%"}</span></div>`).join("");
+
+const gt=[["Pairs per paper","23.3","7.7"],["Evidence size","166 characters + page","3,361 characters, no page"],["Numbers consistent","99.8%","95.8%"],["Keyword shortcut (lower = harder)","0.68","0.71"],["BM25 hit@5","0.95","0.94"],["Near-duplicates","1.9%","0%"],["Pages covered per paper","74%","n/a"]];
+document.getElementById("gtT").innerHTML=`<thead><tr><th>100 papers</th><th class="n">GRAFT</th><th class="n">Benchmark</th></tr></thead><tbody>`+gt.map(r=>`<tr><td data-l="">${esc(r[0])}</td><td class="n" data-l="GRAFT">${esc(r[1])}</td><td class="n" data-l="Benchmark">${esc(r[2])}</td></tr>`).join("")+"</tbody>";
+
+const fixes=[["Graph and question generation ran one paper at a time (~2.7 min per paper waiting on the API)","doc_workers thread pool; graph 160 s → 26 s per paper; 3 thread bugs fixed","2c9b9d9"],["One candidate question per fact: 20,210 candidates, ~11 h of API calls","max_single_chains, evenly spread per paper; gates unchanged","e084fec"],["Docling models missing offline: 8/50 papers silently lost their tables","docling_failed note, metric and warning; 0 failures at 100 papers","cbe2caf"],["IPv6 connections hang silently on this network","IPv4, 60 s timeout, skip on failure","d111371"],["Evidence metric rejected word-for-word matches: a caption made NLI drop from 0.95 to 0.006","Metric v2: word-for-word support + 1–3-sentence windows; 0.639 → 0.941","0f1ec8a"],["25/1,224 pairs built on reference-list entries","is_bibliography_entry in all filter tiers; 12/12 sampled flags were real references","e4314a2"]];
+document.getElementById("fixT").innerHTML=`<thead><tr><th>Problem (measured)</th><th>Fix</th><th>Commit</th></tr></thead><tbody>`+fixes.map(r=>`<tr><td data-l="Problem">${esc(r[0])}</td><td data-l="Fix">${esc(r[1])}</td><td data-l="Commit"><code>${esc(r[2])}</code></td></tr>`).join("")+"</tbody>";
+
+const hw=[["Tesla V100 16 GB",72.8],["Quadro GV100",63.7],["Laptop RTX A2000",14.5],["GV100 node CPU",2.3],["Laptop CPU",2.0]];
+document.getElementById("hwBars").innerHTML=hw.map(([l,v])=>`<div class="row"><span>${esc(l)}</span><div class="track"><b style="width:${v/72.8*100}%;background:${v>50?"var(--c3)":"var(--c2)"}"></b></div><span class="v">${v}</span></div>`).join("");
+}
+</script>
+</body>
+</html>
