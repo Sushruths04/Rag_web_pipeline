@@ -45,6 +45,7 @@ class RunManager:
         self.mode = mode
         self._cancels: dict[str, Any] = {}
         self._pumps: dict[str, threading.Thread] = {}
+        self._workers: dict[str, Any] = {}
 
     # -- lifecycle -------------------------------------------------------------
 
@@ -128,14 +129,24 @@ class RunManager:
                 daemon=True,
             )
         self._cancels[run_id] = cancel
+        self._workers[run_id] = worker
         worker.start()
-        pump = threading.Thread(target=self._pump, args=(run_id, q), daemon=True)
+        pump = threading.Thread(target=self._pump, args=(run_id, q, worker), daemon=True)
         self._pumps[run_id] = pump
         pump.start()
 
-    def _pump(self, run_id: str, q: Any) -> None:
+    def _pump(self, run_id: str, q: Any, worker: Any = None) -> None:
         while True:
-            msg = q.get()
+            try:
+                msg = q.get(timeout=1.0)
+            except thread_queue.Empty:
+                # Review F9: a killed worker (OOM, SIGKILL, node loss) never
+                # sends "done"; without this check the run stays "running"
+                # forever and retry is refused.
+                if worker is not None and not worker.is_alive():
+                    self._worker_died(run_id, worker)
+                    break
+                continue
             kind = msg["kind"]
             if kind == "done":
                 break
@@ -148,6 +159,23 @@ class RunManager:
                 self.store.add_artifact(
                     a["run_id"], a["stage"], a["name"], a["path"], a["kind"], a["size_bytes"]
                 )
+
+    def _worker_died(self, run_id: str, worker: Any) -> None:
+        code = getattr(worker, "exitcode", None)
+        reason = f"worker died without finishing (exit code {code})"
+        run = self.store.get_run(run_id) or {"stages": []}
+        for s in run["stages"]:
+            if s["status"] == "running":
+                self.store.upsert_stage(run_id, s["name"], status="failed", error=reason)
+            elif s["status"] == "queued":
+                self.store.upsert_stage(run_id, s["name"], status="skipped")
+        from datetime import datetime, timezone
+
+        # persisted + broadcast like any other event, so the UI updates live
+        self._handle_event({"run_id": run_id, "stage": None, "type": "run_failed",
+                            "ts": datetime.now(timezone.utc).isoformat(),
+                            "payload": {"reason": reason}})
+        self.store.set_run_status(run_id, "failed", error=reason)
 
     def _handle_event(self, event: dict) -> None:
         seq = self.store.append_event(event)

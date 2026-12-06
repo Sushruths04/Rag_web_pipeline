@@ -54,14 +54,33 @@ def _state_path(ctx: StageContext) -> Path:
 def _load_state(ctx: StageContext) -> dict:
     p = _state_path(ctx)
     if p.exists():
-        with open(p, "rb") as fh:
-            return pickle.load(fh)
+        try:
+            with open(p, "rb") as fh:
+                return pickle.load(fh)
+        except (EOFError, pickle.UnpicklingError) as e:
+            raise RuntimeError(
+                f"run state {p} is unreadable ({type(e).__name__}); "
+                "retry from the 'profile' stage"
+            ) from e
     return {}
 
 
 def _save_state(ctx: StageContext, state: dict) -> None:
-    with open(_state_path(ctx), "wb") as fh:
+    """Atomic: write a temp file, fsync, then rename over the old state
+    (review F9). A crash mid-write leaves the previous state intact instead of
+    a torn pickle."""
+    import os
+
+    budget = _MEM.get(ctx.run_id, {}).get("budget")
+    if budget is not None:  # spend survives a worker restart (review F9)
+        state["llm_cost_spent"] = budget.spent
+    p = _state_path(ctx)
+    tmp = p.with_name(p.name + ".tmp")
+    with open(tmp, "wb") as fh:
         pickle.dump(state, fh)
+        fh.flush()
+        os.fsync(fh.fileno())
+    os.replace(tmp, p)
 
 
 def _require(state: dict, key: str, produced_by: str) -> Any:
@@ -203,7 +222,7 @@ def extract_stage(ctx: StageContext) -> None:
     profiles = _require(state, "profiles", "profile")
     chunk_results = _require(state, "chunk_results", "chunk")
     live = ctx.config.get("llm_mode", "import") == "live"
-    llm = _traced_llm(ctx, "gt") if live else None
+    llm = _traced_llm(ctx, "gt", _run_budget(ctx, state)) if live else None
     cap = int(ctx.config.get("llm_chunk_cap", 80)) if live else 0
 
     extracts: dict[str, Any] = {}
@@ -275,9 +294,9 @@ class BudgetExceeded(RuntimeError):
 class CostBudget:
     """Shared across all TracedLLM instances of a run; aborts at the cap."""
 
-    def __init__(self, max_cost_usd: float) -> None:
+    def __init__(self, max_cost_usd: float, spent: float = 0.0) -> None:
         self.max_cost_usd = float(max_cost_usd)
-        self.spent = 0.0
+        self.spent = float(spent)
 
     def add(self, cost: float) -> None:
         self.spent += cost
@@ -285,6 +304,20 @@ class CostBudget:
             raise BudgetExceeded(
                 f"LLM budget exceeded: ${self.spent:.4f} > ${self.max_cost_usd:.4f} cap"
             )
+
+
+def _run_budget(ctx: StageContext, state: dict) -> "CostBudget":
+    """ONE budget per run, shared by extract, graph and qagen.
+
+    Each stage used to create its own, so max_cost_usd capped each stage
+    separately; after a retry the spend restarted at $0. The budget now lives
+    in the run carry and is seeded from the spend persisted in state.
+    """
+    mem = _MEM.setdefault(ctx.run_id, {})
+    if "budget" not in mem:
+        mem["budget"] = CostBudget(float(ctx.config.get("max_cost_usd", 5.0)),
+                                   spent=float(state.get("llm_cost_spent", 0.0)))
+    return mem["budget"]
 
 
 _PAYLOAD_CAP = 4000  # chars of prompt/output stored per span
@@ -404,12 +437,11 @@ def graph_stage(ctx: StageContext) -> None:
     state = _load_state(ctx)
     profiles = _require(state, "profiles", "profile")
     kept = _require(state, "kept_facts", "clean")
-    budget = CostBudget(float(ctx.config.get("max_cost_usd", 5.0)))
+    budget = _run_budget(ctx, state)
     answer_llm = _traced_llm(ctx, "answer", budget)
     max_pairs = int(ctx.config.get("max_pairs", 400))
 
     mem = _MEM.setdefault(ctx.run_id, {})
-    mem["budget"] = budget
     mem["sfg"] = {}
     total_edges = 0
     for i, doc_id in enumerate(profiles, 1):
@@ -486,7 +518,7 @@ def qagen_stage(ctx: StageContext) -> None:
     kept = _require(state, "kept_facts", "clean")
     chains_by_doc = _require(state, "chains", "sample")
     mem = _MEM.get(ctx.run_id, {})
-    budget = mem.get("budget") or CostBudget(float(ctx.config.get("max_cost_usd", 5.0)))
+    budget = _run_budget(ctx, state)
     llm = _traced_llm(ctx, "gt", budget)
     answer_llm = _traced_llm(ctx, "answer", budget)
     # Live multi-hop pairs get the leave-one-out necessity check that every
@@ -680,9 +712,7 @@ def fusion_stage(ctx: StageContext) -> None:
 
     state = _load_state(ctx)
     chunks = _corpus_chunks(state)
-    mem = _MEM.get(ctx.run_id, {})
-    if "dense" not in mem or "bm25" not in mem:
-        raise RuntimeError("indexes not in memory — retry from 'bm25_index'/'vector_index'")
+    mem = _rehydrate_retrievers(ctx, {"bm25", "dense"})
     with ctx.span("processing", "build_fusion") as sp:
         hybrid = HybridRetriever(chunks, dense_retriever=mem["dense"])
         sp.output = {"rrf_k": hybrid.rrf_k}
@@ -724,14 +754,33 @@ def _retrieve(mem: dict, mode: str, query: str, top_k: int) -> list[tuple[str, f
     raise ValueError(f"unknown retrieval mode {mode!r}")
 
 
-def _eval_mem(ctx: StageContext) -> dict:
-    mem = _MEM.get(ctx.run_id, {})
-    missing = {"bm25", "dense", "hybrid", "reranker"} - mem.keys()
-    if missing:
-        raise RuntimeError(
-            f"retrievers not in memory ({sorted(missing)}) — retry from 'bm25_index'"
-        )
+def _rehydrate_retrievers(ctx: StageContext, need: set[str]) -> dict:
+    """Rebuild missing in-memory retrievers from the persisted chunks (review F9).
+
+    A retry runs in a fresh worker, so objects built by earlier stages are
+    gone. The indexes are deterministic functions of the saved chunks, so they
+    are rebuilt instead of forcing the user to re-run from bm25_index.
+    """
+    mem = _MEM.setdefault(ctx.run_id, {})
+    missing = need - mem.keys()
+    if not missing:
+        return mem
+    ctx.log("warning", f"rebuilding retrievers after restart: {sorted(missing)}")
+    if "bm25" in missing:
+        bm25_index_stage(ctx)
+    if "dense" in missing or "hybrid" in missing:
+        if "dense" not in mem:
+            vector_index_stage(ctx)
+        if "hybrid" not in mem:
+            fusion_stage(ctx)
+    if "reranker" in missing:
+        rerank_warmup_stage(ctx)
+    ctx.count("retrievers_rehydrated", len(missing))
     return mem
+
+
+def _eval_mem(ctx: StageContext) -> dict:
+    return _rehydrate_retrievers(ctx, {"bm25", "dense", "hybrid", "reranker"})
 
 
 def _eval_cell(
