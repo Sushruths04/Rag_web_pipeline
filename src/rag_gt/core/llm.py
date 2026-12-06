@@ -110,6 +110,32 @@ class APIError(RuntimeError):
     """Raised when the API returns an unrecoverable error (auth, bad URL, etc.)."""
 
 
+_RESERVED_BODY_KEYS = {"model", "messages", "temperature", "max_tokens"}
+
+
+def _extra_body_from_env() -> dict:
+    """Extra JSON fields for every chat request, from API_EXTRA_BODY.
+
+    Needed for reasoning models on OpenAI-compatible servers, e.g.
+    ``{"chat_template_kwargs": {"enable_thinking": false}}`` for Qwen3 (without
+    it the hidden reasoning eats the token budget and the reply is empty).
+    The fields the adapter controls cannot be overridden here.
+    """
+    raw = os.getenv("API_EXTRA_BODY", "").strip()
+    if not raw:
+        return {}
+    try:
+        body = json.loads(raw)
+    except json.JSONDecodeError as e:
+        raise ValueError(f"API_EXTRA_BODY is not valid JSON: {e}") from e
+    if not isinstance(body, dict):
+        raise ValueError("API_EXTRA_BODY must be a JSON object")
+    clash = _RESERVED_BODY_KEYS & body.keys()
+    if clash:
+        raise ValueError(f"API_EXTRA_BODY may not set {sorted(clash)}")
+    return body
+
+
 class APILLM:
     """Adapter for any OpenAI-compatible chat-completions endpoint."""
 
@@ -125,6 +151,7 @@ class APILLM:
         self.max_attempts = _env_int("API_MAX_ATTEMPTS", 5)
         self.request_timeout_seconds = _env_float("API_REQUEST_TIMEOUT_SECONDS", 120.0)
         self.retry_sleep_cap_seconds = _env_float("API_RETRY_SLEEP_CAP_SECONDS", 30.0)
+        self.extra_body = _extra_body_from_env()
         self._headers = {
             "Authorization": f"Bearer {self.api_key}",
             "Content-Type": "application/json",
@@ -144,6 +171,7 @@ class APILLM:
             "messages": [{"role": "user", "content": prompt}],
             "temperature": temperature,
             "max_tokens": max_tokens,
+            **self.extra_body,
         }
         last_error: Optional[str] = None
         max_attempts = self.max_attempts
@@ -264,6 +292,11 @@ def get_llm(role: str = "gt") -> LLM:
     ``RAG_LLM_CHAT_MODEL`` is the single chat model used for ALL roles. If it is
     unset, fall back to the role-specific ``API_GT_MODEL`` / ``API_ANSWER_MODEL``.
     """
+    backend = active_backend()
+    if backend == "replay":
+        from rag_gt.core.replay import ReplayLLM
+
+        return ReplayLLM.from_env(role)
     model = os.getenv("RAG_LLM_CHAT_MODEL", "").strip()
     if not model:
         model = (
@@ -275,11 +308,16 @@ def get_llm(role: str = "gt") -> LLM:
         raise ValueError(
             "No chat model configured. Set RAG_LLM_CHAT_MODEL in .env."
         )
-    return APILLM(
+    llm = APILLM(
         base_url=os.getenv("API_BASE_URL", ""),
         api_key=os.getenv("API_KEY", ""),
         model=model,
     )
+    if backend == "record":
+        from rag_gt.core.replay import RecordingLLM
+
+        return RecordingLLM.from_env(llm, role)
+    return llm
 
 
 def default_concurrency() -> int:
