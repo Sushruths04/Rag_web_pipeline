@@ -1,50 +1,46 @@
-<p align="center"><img src="docs/banner.svg" alt="GRAFT" width="100%"></p>
+<img src="docs/media/header.webp" width="100%" alt="GRAFT Studio. PDFs in. Test questions and a scored search out.">
 
-<p align="center"><img src="https://img.shields.io/badge/Python-3776AB?style=for-the-badge&logo=python&logoColor=white" alt="Python"> <img src="https://img.shields.io/badge/FastAPI-009688?style=for-the-badge&logo=fastapi&logoColor=white" alt="FastAPI"> <img src="https://img.shields.io/badge/React-20232A?style=for-the-badge&logo=react&logoColor=white" alt="React"></p>
+**Your AI answers from your documents. How do you know it found the right page?** GRAFT reads your PDFs, writes questions with known answers, and checks whether your search can find them.
 
-<p align="center">
-<img src="docs/media/Rag_web_pipeline.png" width="80%" alt="Start page, run locally" title="Start page, run locally">
-<br><sub>Start page, run locally</sub></p>
-
-## At a glance
-
-```mermaid
-flowchart TB
-n0["PDFs"] --> n1["Chunks and facts"]
-n1["Chunks and facts"] --> n2["Question-answer pairs"]
-n2["Question-answer pairs"] --> n3["Retrieval index"]
-n3["Retrieval index"] --> n4["LLM-free scoring"]
-n4["LLM-free scoring"] --> n5["HTML report"]
-classDef s fill:#eef2ff,stroke:#6366f1,stroke-width:2px,color:#111827
-class n0,n1,n2,n3,n4,n5 s
-```
-
-**Drop in a folder of PDFs and get question-answer ground truth, a retrieval index and a scored report, live in the browser.**
-
-## Reference run
-
-6 PDFs, 560 pages → 3,008 chunks → 492 question-answer pairs, all 19 stages in about 9 minutes on CPU. Best setup (hybrid + rerank, top 3): recall 0.896, precision 0.491, F1 0.635.
+[Run it](#run-it) · [Build it with blocks instead](https://github.com/Sushruths04/Rag_software_stack)
 
 ## How it works
 
-`PDFs → chunks → facts → question-answer pairs with page and box source → retrieval index → LLM-free scoring → HTML report`
+<img src="docs/media/how-it-works.webp" width="100%" alt="1. Read: PDFs are split into passages and facts. 2. Ask: Questions are written from those facts, with the source page. 3. Search: Several search setups try to find the answer. 4. Score: Fixed rules grade them. No AI judge.">
+
+## One real run
+
+| What | How much |
+|---|---:|
+| PDFs | 6 |
+| Pages | 560 |
+| Test questions written | **492** |
+| Time on a normal processor | about 9 minutes |
+
+The best search setup found **90%** of the evidence it should have found. About half of what it returned was relevant. Every question points back to the exact place on the page.
+
+<sub>Hybrid search with reranking, top 3 results: recall 0.896, precision 0.491, F1 0.635.</sub>
+
+<img src="docs/media/Rag_web_pipeline.png" width="100%" alt="GRAFT Studio start page with the line: Ground truth your retrieval can be measured against">
 
 ## Run it
 
+You need Python and Node.js. Start the server:
+
 ```bash
+git clone https://github.com/Sushruths04/Rag_web_pipeline.git
+cd Rag_web_pipeline
 pip install -e . && pip install -r production/backend/requirements.txt
-(cd production/backend && python serve.py)
-(cd production/frontend && npm install && npm run dev)   # http://localhost:5183
+cd production/backend && python serve.py
 ```
 
-## Two modes
+In a second terminal, start the page and open http://localhost:5183:
 
-`import` (free) uses the bundled question-answer pairs. `live` (paid) generates new ones with your LLM endpoint from `.env`, with a spending cap.
+```bash
+cd Rag_web_pipeline/production/frontend
+npm install && npm run dev
+```
 
-## Related
+**It is free to try.** The `import` mode uses the included questions. The `live` mode writes new ones with your own language model key, and stops at a spending limit you set.
 
-- [Rag_software_stack](https://github.com/Sushruths04/Rag_software_stack): the drag-and-drop block builder on the same engine
-
----
-
-The earlier, longer notes are kept in [docs/README_original.md](docs/README_original.md).
+<sub><a href="docs/README_previous.md">Earlier version of this page</a></sub>
