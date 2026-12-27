@@ -1,12 +1,12 @@
-<img src="docs/media/header.webp" width="100%" alt="GRAFT Studio. PDFs in. Test questions and a scored search out.">
+<img src="docs/media/header.webp" width="100%" alt="GRAFT Studio. Checks whether a document search finds the right page.">
 
-**Your AI answers from your documents. How do you know it found the right page?** GRAFT reads your PDFs, writes questions with known answers, and checks whether your search can find them.
+GRAFT Studio checks whether a document search finds the right page. It reads your PDFs, writes questions with known answers, and scores how well the search finds them.
 
 [Run it](#run-it) · [Build it with blocks instead](https://github.com/Sushruths04/Rag_software_stack)
 
 ## How it works
 
-<img src="docs/media/how-it-works.webp" width="100%" alt="1. Read: PDFs are split into passages and facts. 2. Ask: Questions are written from those facts, with the source page. 3. Search: Several search setups try to find the answer. 4. Score: Fixed rules grade them. No AI judge.">
+<img src="docs/media/how-it-works.webp" width="100%" alt="Read: PDFs are split into passages and facts. Ask: Questions are written from those facts, with the source page. Search: Several search setups try to find the answer. Score: Fixed rules grade them. No AI judge.">
 
 ## One real run
 
